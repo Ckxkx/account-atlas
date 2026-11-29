@@ -25,8 +25,9 @@ into the app bundle as `backgrounds/`, like `icons/`; Android's Gradle build add
 - iOS: `OfficialBackgrounds.all` (native/Backgrounds.swift)
 - Android: `OfficialBackgrounds.all` (Backgrounds.kt)
 
-Current set: `b1` 人民大会堂, `b2` 海绵宝宝, `b3` 蜡笔小新 — 1200×757 JPEG, EXIF stripped, ≤150 KB each
-(app size). With an empty registry the picker would only show 「无」 and 「自己的图片」.
+Empty: no official pictures are shipped (since 2.6); users upload their own. With the empty registry the picker
+only shows 「无」 and 「自己的图片」. Ids `b1`–`b3` were used briefly and are retired: never reuse them. A card that
+still carries one of them just shows its colour.
 
 ## Own pictures: storage (per device)
 

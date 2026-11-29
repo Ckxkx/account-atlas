@@ -26,12 +26,9 @@ import kotlin.math.roundToInt
 data class OfficialBg(val id: String, val name: String) { val asset get() = "backgrounds/$id.jpg" }
 
 object OfficialBackgrounds {
-  /** Same ids, order and names as BGS in app.js and Backgrounds.swift. Ids are never reused. */
-  val all: List<OfficialBg> = listOf(
-    OfficialBg("b1", "人民大会堂"),
-    OfficialBg("b2", "海绵宝宝"),
-    OfficialBg("b3", "蜡笔小新"),
-  )
+  /** Same ids, order and names as BGS in app.js and Backgrounds.swift. Empty: no official pictures are shipped,
+   *  users pick their own. Ids b1–b3 are retired, never reuse them. */
+  val all: List<OfficialBg> = emptyList()
   fun byId(id: String?): OfficialBg? = id?.let { k -> all.firstOrNull { it.id == k } }
 }
 

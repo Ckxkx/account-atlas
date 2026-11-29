@@ -1,1 +1,1 @@
-Official card backgrounds: `<id>.jpg`, credit-card ratio (1.586:1), 1200×757, JPEG q≈75–80, EXIF stripped, ≤150 KB each. Ids are never reused. See docs/card-backgrounds.md.
+Official card backgrounds would go here as `<id>.jpg` (1.586:1, 1200×757, ≤150 KB). None are shipped: users upload their own pictures. Ids b1–b3 are retired. See docs/card-backgrounds.md.

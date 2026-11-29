@@ -14,12 +14,9 @@ struct OfficialBackground: Identifiable, Hashable {
 }
 
 enum OfficialBackgrounds {
-  /// same ids, order and names as BGS in app.js and Backgrounds.kt
-  static let all: [OfficialBackground] = [
-    OfficialBackground(id: "b1", name: "人民大会堂"),
-    OfficialBackground(id: "b2", name: "海绵宝宝"),
-    OfficialBackground(id: "b3", name: "蜡笔小新"),
-  ]
+  /// same ids, order and names as BGS in app.js and Backgrounds.kt. Empty: no official pictures are shipped,
+  /// users pick their own. Ids b1–b3 are retired, never reuse them.
+  static let all: [OfficialBackground] = []
   static func find(_ id: String?) -> OfficialBackground? { id.flatMap { i in all.first { $0.id == i } } }
 }
 
