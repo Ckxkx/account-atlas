@@ -53,8 +53,28 @@ struct RootView: View {
   @State private var splashOn = LaunchSplash.wanted
   private var updateOK: Bool { store.route == nil && store.tourStep == nil && store.mergeAsk == 0 && !AppLock.shared.blocking && !splashOn }
 
+  // body is split into steps: as one expression it is too much for the type checker (Xcode 26)
   var body: some View {
-    TabView(selection: Binding(get: { tab }, set: { t in dir = t >= tab ? 1 : -1; tab = t })) {
+    layered
+      // 2.4: duplicates (incl. a former Apple login card and its email) are merged only after a yes, asked once
+      .alert("合并重复的身份", isPresented: mergeShown) {
+        Button("合并") { store.mergeDuplicates() }
+        Button("暂不", role: .cancel) { store.declineMerge() }
+      } message: { Text("发现 \(store.mergeAsk) 个重复的身份，合并后关系图更清晰，数据不会丢。") }
+      // 检查更新: never over the lock screen, the 操作演示, a sheet or the merge question
+      .updateAlert(updateOK)
+      .onAppear { appear() }
+  }
+
+  private var mergeShown: Binding<Bool> {
+    Binding(get: { store.mergeAsk > 0 && store.tourStep == nil && store.route == nil && !splashOn },
+            set: { if !$0 && store.mergeAsk > 0 { store.declineMerge() } })
+  }
+
+  private var tabSelection: Binding<Int> { Binding(get: { tab }, set: { t in dir = t >= tab ? 1 : -1; tab = t }) }
+
+  private var tabs: some View {
+    TabView(selection: tabSelection) {
       WalletView().tabEnter(0, tab: tab, dir: dir).tag(0).tabItem { Label("卡包", systemImage: "rectangle.stack.fill") }
       SitesView().tabEnter(1, tab: tab, dir: dir).tag(1).tabItem { Label("全部 App", systemImage: "square.grid.2x2.fill") }
       MapView().tabEnter(2, tab: tab, dir: dir).tag(2).tabItem { Label("关系图", systemImage: "point.3.connected.trianglepath.dotted") }
@@ -64,6 +84,10 @@ struct RootView: View {
     .modifier(TabBarGlass())
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
     .sheet(item: Binding(get: { store.route }, set: { r in store.route = r })) { r in sheet(r) }
+  }
+
+  private var layered: some View {
+    tabs
     .overlay { TourLayer(inPicker: false).animation(Motion.smooth, value: store.tourStep) }
     .overlay(alignment: .top) { ToastView() }
     // 2.6: the same cover as the lock window, so nothing shows for a frame before that window is up
@@ -78,14 +102,9 @@ struct RootView: View {
     .onChange(of: store.route) { _, r in
       if r == nil, let s = store.tourStep, Store.pickerTourSteps.contains(s) { store.tourStep = "add" }
     }
-    // 2.4: duplicates (incl. a former Apple login card and its email) are merged only after a yes, asked once
-    .alert("合并重复的身份", isPresented: Binding(get: { store.mergeAsk > 0 && store.tourStep == nil && store.route == nil && !splashOn }, set: { if !$0 && store.mergeAsk > 0 { store.declineMerge() } })) {
-      Button("合并") { store.mergeDuplicates() }
-      Button("暂不", role: .cancel) { store.declineMerge() }
-    } message: { Text("发现 \(store.mergeAsk) 个重复的身份，合并后关系图更清晰，数据不会丢。") }
-    // 检查更新: never over the lock screen, the 操作演示, a sheet or the merge question
-    .updateAlert(updateOK)
-    .onAppear {
+  }
+
+  private func appear() {
       // launch arguments used by the CI preview screenshots
       let d = UserDefaults.standard
       tab = d.integer(forKey: "atlasTab")
@@ -111,7 +130,6 @@ struct RootView: View {
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Task { await AppLock.shared.autoUnlock() } }
       Task { try? await Task.sleep(for: .seconds(4)); await store.backfillIcons() }
-    }
   }
 
   // Scripted walkthroughs used to record the promo clips in CI (-atlasDemo <name>).
