@@ -864,3 +864,6 @@ html[data-theme=light] .tour-a .tour-go{color:#fff}
 .is-t b{font-size:16px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .is-t small{font-size:12px;color:var(--secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .is-msg{padding:14px 16px;font-size:14px;color:var(--secondary);text-align:center}
+/* 新建身份 has five kinds (邮箱 手机号 微信 QQ Facebook): let them wrap instead of squeezing */
+#nType{flex-wrap:wrap;gap:8px}
+#nType button{flex:1 1 auto;padding:0 12px;min-width:0}
