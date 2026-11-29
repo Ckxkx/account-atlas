@@ -1,3 +1,5 @@
 <resources>
   <string name="app_name">账号星图</string>
+  <string name="widget_label">账号星图</string>
+  <string name="widget_desc">桌面上的账号星图图标，点一下打开</string>
 </resources>

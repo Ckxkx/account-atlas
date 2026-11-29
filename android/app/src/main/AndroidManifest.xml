@@ -22,6 +22,16 @@
         <category android:name="android.intent.category.LAUNCHER" />
       </intent-filter>
     </activity>
+    <!-- 桌面小组件: the app icon on the home screen, freely resizable; tap opens the app -->
+    <receiver
+      android:name=".AtlasWidget"
+      android:exported="false"
+      android:label="@string/widget_label">
+      <intent-filter>
+        <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+      </intent-filter>
+      <meta-data android:name="android.appwidget.provider" android:resource="@xml/atlas_widget_info" />
+    </receiver>
     <!-- 分享我的星图: the card image is handed to the share sheet from the cache folder -->
     <provider
       android:name="androidx.core.content.FileProvider"

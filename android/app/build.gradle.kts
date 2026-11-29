@@ -1,4 +1,6 @@
+import java.awt.AlphaComposite
 import java.awt.RenderingHints
+import java.awt.geom.RoundRectangle2D
 import java.awt.image.BufferedImage
 import javax.imageio.ImageIO
 
@@ -134,6 +136,19 @@ abstract class GenLauncherIcons : DefaultTask() {
       // plain square for in-app use (toast) and legacy launchers
       ImageIO.write(scaled(src, (48 * k).toInt()), "png", dir.resolve("ic_launcher_flat.png"))
     }
+    // the icon as a rounded square (same artwork, launcher-like corners): home-screen widget + its preview
+    fun rounded(n: Int): BufferedImage {
+      val art = scaled(src, n)
+      val o = BufferedImage(n, n, BufferedImage.TYPE_INT_ARGB)
+      val g = o.createGraphics()
+      g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+      g.fill(RoundRectangle2D.Float(0f, 0f, n.toFloat(), n.toFloat(), n * 0.45f, n * 0.45f))
+      g.composite = AlphaComposite.SrcIn
+      g.drawImage(art, 0, 0, null); g.dispose()
+      return o
+    }
+    val nodpi = root.resolve("drawable-nodpi"); nodpi.mkdirs()
+    ImageIO.write(rounded(512), "png", nodpi.resolve("atlas_rounded_icon.png"))
     val any = root.resolve("mipmap-anydpi-v26"); any.mkdirs()
     val xml = """<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
