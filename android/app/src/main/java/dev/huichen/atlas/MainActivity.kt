@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.withFrameNanos
@@ -91,6 +92,10 @@ import kotlin.math.max
 class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
+    // 启动画面: the system splash (Theme.Atlas.Starting) goes as soon as the first frame is drawn; that frame
+    // is the 「星图点亮」 overlay at the same size and place, so there is no hand-over jump
+    val splash = installSplashScreen()
+    if (android.os.Build.VERSION.SDK_INT >= 31) splash.setOnExitAnimationListener { it.remove() }
     super.onCreate(savedInstanceState)
     CrashLog.init(applicationContext)
     // No forced refresh-rate mode: the system's adaptive rate (60/90/120 Hz) is left alone, which saves
@@ -116,6 +121,10 @@ class MainActivity : FragmentActivity() {
       "settings" -> Store.push(Route.Settings)
       "new" -> Store.push(Route.NewIdentity("email"))
     }
+    // the overlay only on a real cold start: not with the 应用锁 on (lock screen first), not with animations off,
+    // not for the CI screenshot launches, not when the activity is recreated
+    Splash.on = savedInstanceState == null && !AppLock.enabled && !Splash.reduceMotion(this) &&
+      intent?.hasExtra("atlasRoute") != true && intent?.hasExtra("atlasTab") != true && intent?.hasExtra("atlasTheme") != true
     enableEdgeToEdge(SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
     setContent { AtlasRoot(startTab) }
   }
@@ -165,7 +174,7 @@ fun AtlasRoot(startTab: Int) {
         }
         FirstRunTour()
         // 2.4: duplicates (incl. a former Apple login card and its email) are merged only after a yes, asked once
-        if (Store.mergeAsk > 0 && !Tour.on && Store.routes.isEmpty() && !AppLock.blocking) {
+        if (Store.mergeAsk > 0 && !Tour.on && Store.routes.isEmpty() && !AppLock.blocking && !Splash.on) {
           GlassAlertDialog(onDismissRequest = { Store.declineMerge() },
             title = { Text("合并重复的身份") },
             text = { Text("发现 ${Store.mergeAsk} 个重复的身份，合并后关系图更清晰，数据不会丢。") },
@@ -174,9 +183,11 @@ fun AtlasRoot(startTab: Int) {
         }
         // 检查更新: waits while the lock screen / 操作演示 is up
         UpdateDialog()
-        if (!AppLock.blocking) CrashLogDialog()
+        if (!AppLock.blocking && !Splash.on) CrashLogDialog()
         // 2.6 应用锁: the lock screen / app-switcher cover goes over everything (sheets and toasts included)
         LockOverlay()
+        // 启动画面「星图点亮」 (≤ 1.2 s, a tap skips it); dialogs above wait for it
+        LaunchSplash()
         BackHandler(enabled = AppLock.blocking) { (view.context as? android.app.Activity)?.moveTaskToBack(true) }
         snap?.let { img ->
           Canvas(Modifier.fillMaxSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {

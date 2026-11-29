@@ -80,6 +80,8 @@ dependencies {
   // Without it a sideloaded APK (蓝奏云, no Play cloud profiles) runs Compose interpreted / JIT for days,
   // which is what made every sheet's slide-up stutter on its first frames.
   implementation("androidx.profileinstaller:profileinstaller:1.4.1")
+  // launch screen: the system splash on every API level (static icon), then the Compose 「星图点亮」 overlay
+  implementation("androidx.core:core-splashscreen:1.0.1")
   testImplementation("junit:junit:4.13.2")
 }
 
@@ -136,7 +138,8 @@ abstract class GenLauncherIcons : DefaultTask() {
       // plain square for in-app use (toast) and legacy launchers
       ImageIO.write(scaled(src, (48 * k).toInt()), "png", dir.resolve("ic_launcher_flat.png"))
     }
-    // the icon as a rounded square (same artwork, launcher-like corners): home-screen widget + its preview
+    // the icon as a rounded square (same artwork, launcher-like corners): home-screen widget + its preview,
+    // and the launch screen (the system masks that one with a 192dp circle, so it sits at 128dp in a 288dp box)
     fun rounded(n: Int): BufferedImage {
       val art = scaled(src, n)
       val o = BufferedImage(n, n, BufferedImage.TYPE_INT_ARGB)
@@ -149,6 +152,12 @@ abstract class GenLauncherIcons : DefaultTask() {
     }
     val nodpi = root.resolve("drawable-nodpi"); nodpi.mkdirs()
     ImageIO.write(rounded(512), "png", nodpi.resolve("atlas_rounded_icon.png"))
+    run {
+      val box = 864; val n = 384   // 288dp : 128dp
+      val o = BufferedImage(box, box, BufferedImage.TYPE_INT_ARGB)
+      val g = o.createGraphics(); g.drawImage(rounded(n), (box - n) / 2, (box - n) / 2, null); g.dispose()
+      ImageIO.write(o, "png", nodpi.resolve("atlas_splash_icon.png"))
+    }
     val any = root.resolve("mipmap-anydpi-v26"); any.mkdirs()
     val xml = """<?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">

@@ -131,7 +131,7 @@ object Updater {
 fun UpdateDialog() {
   val p = Updater.pending ?: return
   // never over the lock screen, the 操作演示, another question or a sheet
-  if (AppLock.blocking || Tour.on || Store.mergeAsk > 0 || Store.routes.isNotEmpty()) return
+  if (AppLock.blocking || Splash.on || Tour.on || Store.mergeAsk > 0 || Store.routes.isNotEmpty()) return
   val ctx = LocalContext.current
   val uri = LocalUriHandler.current
   val body = buildString {

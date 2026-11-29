@@ -46,7 +46,9 @@ struct RootView: View {
   @Environment(Store.self) var store
   @State private var tab = 0
   @State private var dir: CGFloat = 1
-  private var updateOK: Bool { store.route == nil && store.tourStep == nil && store.mergeAsk == 0 && !AppLock.shared.blocking }
+  /// 启动画面「星图点亮」 (Splash.swift): on top for ≤ 1.2 s at launch; the alerts wait for it
+  @State private var splashOn = LaunchSplash.wanted
+  private var updateOK: Bool { store.route == nil && store.tourStep == nil && store.mergeAsk == 0 && !AppLock.shared.blocking && !splashOn }
 
   var body: some View {
     TabView(selection: Binding(get: { tab }, set: { t in dir = t >= tab ? 1 : -1; tab = t })) {
@@ -63,6 +65,7 @@ struct RootView: View {
     .overlay(alignment: .top) { ToastView() }
     // 2.6: the same cover as the lock window, so nothing shows for a frame before that window is up
     .overlay { if AppLock.shared.blocking { Color(uiColor: .systemBackground).ignoresSafeArea() } }
+    .overlay { if splashOn { LaunchSplashView { splashOn = false } } }
     // the 操作演示 starts on the wallet, ends its last step on the map, and goes back to the wallet when done
     .onChange(of: store.tourStep) { _, s in
       let t = s == "map" ? 2 : (s == nil || s == "add") ? 0 : tab
@@ -73,7 +76,7 @@ struct RootView: View {
       if r == nil, let s = store.tourStep, Store.pickerTourSteps.contains(s) { store.tourStep = "add" }
     }
     // 2.4: duplicates (incl. a former Apple login card and its email) are merged only after a yes, asked once
-    .alert("合并重复的身份", isPresented: Binding(get: { store.mergeAsk > 0 && store.tourStep == nil && store.route == nil }, set: { if !$0 && store.mergeAsk > 0 { store.declineMerge() } })) {
+    .alert("合并重复的身份", isPresented: Binding(get: { store.mergeAsk > 0 && store.tourStep == nil && store.route == nil && !splashOn }, set: { if !$0 && store.mergeAsk > 0 { store.declineMerge() } })) {
       Button("合并") { store.mergeDuplicates() }
       Button("暂不", role: .cancel) { store.declineMerge() }
     } message: { Text("发现 \(store.mergeAsk) 个重复的身份，合并后关系图更清晰，数据不会丢。") }
