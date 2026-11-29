@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['index.html', 'app.js', 'styles.css', 'sw.js', 'manifest.webmanifest', 'logo.svg', 'icon.png', 'icon-512.png', 'icons/**', 'version.json', 'tools/version-json.mjs', '.github/workflows/web.yml']
+    paths: ['index.html', 'app.js', 'styles.css', 'sw.js', 'manifest.webmanifest', 'logo.svg', 'icon.png', 'icon-512.png', 'icons/**', 'backgrounds/**', 'version.json', 'tools/version-json.mjs', '.github/workflows/web.yml']
 
 permissions:
   contents: write
@@ -29,6 +29,7 @@ jobs:
           mkdir site
           cp index.html app.js styles.css sw.js manifest.webmanifest logo.svg icon.png icon-512.png site/
           cp -R icons site/icons
+          cp -R backgrounds site/backgrounds; rm -f site/backgrounds/README.md
           # version.json for the iOS / Android 检查更新: always the latest PUBLISHED release (never a version whose
           # APK / IPA don't exist yet); notes from the repo's version.json or that release's notes. See RELEASING.md.
           if gh release view --repo "${{ github.repository }}" --json tagName,body > rel.json 2>/dev/null; then

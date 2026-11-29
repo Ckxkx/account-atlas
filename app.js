@@ -480,7 +480,11 @@
   // A card can wear a picture instead of its colour (docs/card-backgrounds.md). identity.bg = an official
   // picture (ships with the app), identity.pic = the user's own picture by content id. Both ids sync; the own
   // picture itself stays in this browser (atlas.pic.<id>) — the web never syncs pictures (the apps do on WebDAV).
-  const BGS = [];   // { id, name, src } — the official set; ids are never reused
+  const BGS = [   // { id, name, src } — the official set; ids are never reused (same as Backgrounds.swift / Backgrounds.kt)
+    { id: 'b1', name: '人民大会堂', src: 'backgrounds/b1.jpg' },
+    { id: 'b2', name: '海绵宝宝', src: 'backgrounds/b2.jpg' },
+    { id: 'b3', name: '蜡笔小新', src: 'backgrounds/b3.jpg' },
+  ];
   const PIC_KEY = id => 'atlas.pic.' + id;
   const picUrl = id => { try { return id && localStorage.getItem(PIC_KEY(id)) || ''; } catch { return ''; } };
   const officialBg = id => BGS.find(b => b.id === id)?.src || '';
