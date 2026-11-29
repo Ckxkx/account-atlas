@@ -115,7 +115,7 @@ fun MapScreen() {
       }
 
       if (ids.any { it.type == "email" }) T("邮箱", 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, 0.dp))
-      listOf("手机号" to starts[1], "微信 / QQ" to starts[2]).forEach { (name, k) ->
+      listOf("手机号" to starts[1], loginGroupName(Store.data) to starts[2]).forEach { (name, k) ->
         if (k >= 0) T(name, 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, (idY(k) - 22).dp))
       }
 

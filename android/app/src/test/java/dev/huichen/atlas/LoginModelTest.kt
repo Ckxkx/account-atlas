@@ -84,4 +84,44 @@ class LoginModelTest {
     assertFalse(validLogin("qq", "abcdefg"))
     assertEquals("qq", decodeAtlas(encodeAtlas(AtlasData(identities = listOf(q)))).identities[0].provider)
   }
+
+  @Test fun facebookLoginCards() {
+    val f = Identity("f1", "login", "zuck.atlas", color = "#1877f2", provider = "facebook")
+    assertTrue(f.isFacebook); assertFalse(f.isWechat); assertFalse(f.isQQ); assertFalse(f.isApple)
+    assertEquals("Facebook", providerName("facebook"))
+    assertEquals("#1877f2", providerColor("facebook"))
+    assertTrue("facebook" in LOGIN_PROVIDERS)
+    assertTrue(validLogin("facebook", "zuck.atlas"))
+    assertTrue(validLogin("facebook", "100004123456789"))
+    assertTrue(validLogin("facebook", "me@example.com"))
+    assertTrue(validLogin("facebook", "+1 650 555 0100"))
+    assertFalse(validLogin("facebook", "  "))
+    assertFalse(validLogin("facebook", "me@"))
+    assertNull(idValueError("facebook", "zuck"))
+    assertEquals("邮箱地址格式不对", idValueError("facebook", "a@b"))
+    assertTrue(idValueError("facebook", "")!!.contains("Facebook"))
+    // same thing typed differently is one identity
+    assertEquals(idKey("login", "facebook", "Zuck.Atlas"), idKey(f))
+    assertEquals(idKey("login", "facebook", "ME@example.com"), idKey("login", "facebook", "me@example.com"))
+    assertEquals(idKey("login", "facebook", "+86 138 0000 1234"), idKey("login", "facebook", "13800001234"))
+    assertTrue(idKey(f) != idKey("login", "wechat", "zuck.atlas"))
+    // round trip with bindings, and a decode with an unknown provider never fails
+    val d = AtlasData(identities = listOf(Identity("e1", "email", "me@example.com"), Identity("p1", "phone", "+86 138 0000 1234"), f.withBinds(listOf("p1", "e1"))))
+    val back = decodeAtlas(encodeAtlas(d))
+    assertEquals("facebook", back.identities[2].provider)
+    assertEquals(listOf("p1", "e1"), back.identities[2].bindIds)
+    assertTrue(back.identities[2].isFacebook)
+    val odd = decodeAtlas("""{"identities":[{"id":"x","type":"login","provider":"facebook","value":"a","via":"e","vias":["e","p"]},{"id":"y","type":"login","provider":"line","value":"b"}],"accounts":[]}""")
+    assertEquals(2, odd.identities.size)
+    assertTrue(odd.identities[1].isWechat)   // unknown providers read as 微信, as before
+    // a Facebook typed as an email / phone you already have binds to it
+    assertEquals(listOf("e1"), autoBinds(d, "facebook", "Me@Example.com"))
+    assertEquals(listOf("p1"), autoBinds(d, "facebook", "138 0000 1234"))
+    assertEquals(emptyList<String>(), autoBinds(d, "facebook", "zuck.atlas"))
+    assertEquals(emptyList<String>(), autoBinds(d, "qq", "138 0000 1234"))
+    assertEquals(listOf("e1"), autoBinds(d, "qq", "me@example.com"))
+    // group name only changes once there is a Facebook card
+    assertEquals("社交账号", loginGroupName(d))
+    assertEquals("微信 / QQ", loginGroupName(AtlasData(identities = listOf(Identity("q", "login", "10001", provider = "qq")))))
+  }
 }

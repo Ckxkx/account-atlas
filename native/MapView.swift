@@ -90,7 +90,7 @@ struct MapView: View {
       // group labels
       if m.ids.contains(where: { $0.type == "email" }) { label("邮箱").offset(x: 18, y: 0) }
       if let k = m.ids.firstIndex(where: { $0.type == "phone" }) { label("手机号").offset(x: 18, y: m.idY[k] - 22) }
-      if let k = m.ids.firstIndex(where: { $0.isLogin }) { label("微信 / QQ").offset(x: 18, y: m.idY[k] - 22) }
+      if let k = m.ids.firstIndex(where: { $0.isLogin }) { label(loginGroupName(store.data)).offset(x: 18, y: m.idY[k] - 22) }
 
       ForEach(Array(m.ids.enumerated()), id: \.element.id) { e in
         let k = e.offset, i = e.element

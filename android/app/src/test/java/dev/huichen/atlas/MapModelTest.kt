@@ -16,6 +16,7 @@ class MapModelTest {
       Identity("p2", "phone", "+86 170 0000 5678"),
       Identity("w1", "login", "atlas_wx", provider = "wechat", via = "p1"),
       Identity("q1", "login", "12345", provider = "qq", via = "p1", vias = listOf("p1", "e1")),
+      Identity("f1", "login", "atlas.fb", provider = "facebook", via = "e1"),
     ),
     accounts = listOf(
       Account("a1", "12306", "12306.cn", "出行", listOf("e1", "p1"), createdAt = 1.0),
@@ -30,7 +31,7 @@ class MapModelTest {
 
   @Test fun layoutBeforeDelete() {
     val m = MapModel(data)
-    assertEquals(listOf("e1", "p1", "p2", "w1", "q1"), m.ids.map { it.id })
+    assertEquals(listOf("e1", "p1", "p2", "w1", "q1", "f1"), m.ids.map { it.id })
     assertEquals(listOf("e1", "e2"), m.members["e1"])
     assertTrue("e1" to "a3" in m.threads)                       // through the duplicate
     assertTrue("p1" to "a4" in m.threads)

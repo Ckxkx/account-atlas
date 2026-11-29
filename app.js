@@ -30,13 +30,21 @@
   const LOGIN = {
     wechat: { name: '微信', color: '#07c160', field: '微信号', ph: 'wxid 或自定义微信号' },
     qq: { name: 'QQ', color: '#12b7f5', field: 'QQ 号', ph: 'QQ 号或 QQ 邮箱' },
+    facebook: { name: 'Facebook', color: '#1877f2', field: 'Facebook 账号', ph: '用户名、ID、邮箱或手机号' },
     apple: { name: 'Apple 账户', short: 'Apple', color: '#1d1d1f', field: 'Apple ID', ph: 'name@icloud.com 或手机号' },
   };
   SKINS['#07c160'] = ['微信绿', '#7ee8a2 0%, #07c160 46%, #05785a 100%'];
   SKINS['#12b7f5'] = ['QQ 蓝', '#8fe3ff 0%, #12b7f5 46%, #0a6fb8 100%'];
+  SKINS['#1877f2'] = ['Facebook 蓝', '#8ab8ff 0%, #1877f2 46%, #0b4fb0 100%'];
   SKINS['#1d1d1f'] = ['石墨', '#c9ccd3 0%, #6e7079 34%, #2c2c30 68%, #111113 100%'];
   const KINDS = ['email', 'phone', 'login'];
-  const provOf = i => i.provider === 'apple' || i.provider === 'qq' ? i.provider : 'wechat';
+  // the login cards you can make (微信, QQ, Facebook); anything else that is a login reads as 微信 (as before)
+  const LOGIN_PROVS = ['wechat', 'qq', 'facebook'];
+  const provOf = i => i.provider === 'apple' || i.provider === 'qq' || i.provider === 'facebook' ? i.provider : 'wechat';
+  // the login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card
+  const lgGroup = () => state.identities.some(i => i.type === 'login' && i.provider === 'facebook') ? '社交账号' : '微信 / QQ';
+  // a Facebook value that is a phone number or numeric ID (digits, spaces, + - ( ))
+  const digitsy = v => /^[+\d\s()-]+$/.test(String(v || '').trim()) && /\d/.test(String(v || ''));
   const typeName = i => i.type === 'login' ? LOGIN[provOf(i)].name : i.type === 'phone' ? '手机号' : '邮箱';
   const skin = c => `linear-gradient(145deg, ${SKINS[c] ? SKINS[c][1] : `color-mix(in srgb, ${c} 70%, #fff) 0%, ${c} 50%, color-mix(in srgb, ${c} 70%, #000) 100%`})`;
   // categories are the user's own: the ordered list lives in the synced data (state.categories, absent = these).
@@ -292,6 +300,7 @@
     if (i.type === 'phone') { const d = normPhone(v); return d ? 'p:' + d : null; }
     if (i.type === 'login' && i.provider !== 'apple') {
       if (i.provider === 'qq') return 'q:' + (v.includes('@') ? normEmail(v) : v.replace(/\D/g, ''));
+      if (i.provider === 'facebook') return 'f:' + (v.includes('@') ? normEmail(v) : digitsy(v) ? normPhone(v) : v.toLowerCase());
       return 'w:' + v.toLowerCase();
     }
     return null;
@@ -344,12 +353,13 @@
   // </migrate24>
 
   const isMail = v => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
-  // what's wrong with a value for this kind ('email' | 'phone' | 'wechat' | 'qq'), or '' when it's fine
+  // what's wrong with a value for this kind ('email' | 'phone' | 'wechat' | 'qq' | 'facebook'), or '' when it's fine
   function idValueError(k, v) {
     v = (v || '').trim();
     if (k === 'email') return isMail(v) ? '' : '邮箱地址格式不对';
     if (k === 'phone') return v.replace(/\D/g, '').length >= 5 ? '' : '手机号至少要 5 位数字';
     if (k === 'qq') return /^\d{5,12}$/.test(v.replace(/\s/g, '')) || isMail(v) ? '' : 'QQ 号是 5 到 12 位数字，或填 QQ 邮箱';
+    if (k === 'facebook') return !v ? '填一下 Facebook 用户名、ID、邮箱或手机号' : v.includes('@') && !isMail(v) ? '邮箱地址格式不对' : '';
     return v ? '' : '填一下微信号';
   }
   // the identity with this value, or a new one (reuse first: no value is ever typed in twice)
@@ -358,6 +368,13 @@
     if (hit) return hit;
     const n = { id: uid(), ...t, label: '', color: t.type === 'login' ? LOGIN[provOf(t)].color : COLORS[state.identities.length % COLORS.length], notes: '' };
     state.identities.push(n); return n;
+  }
+  // a QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice
+  function autoBinds(provider, value) {
+    const v = String(value || '').trim(), out = [];
+    if ((provider === 'qq' || provider === 'facebook') && v.includes('@')) { const m = state.identities.find(x => x.type === 'email' && normEmail(x.value) === normEmail(v)); if (m) out.push(m.id); }
+    if (provider === 'facebook' && digitsy(v)) { const d = normPhone(v), m = d && state.identities.find(x => x.type === 'phone' && normPhone(x.value) === d); if (m) out.push(m.id); }
+    return out;
   }
   const appleTag = i => i.apple === true && i.type !== 'login' ? `<span class="apple-tag">${ICON.apple}Apple ID</span>` : '';
   // a 微信 / QQ card's binding, shown without the full number: 尾号 1234, or ab•••@qq.com; "+1" for each more
@@ -371,7 +388,7 @@
   function maskValue(i) {
     const v = String(i.value || '');
     if (i.type === 'email' || (i.type === 'login' && v.includes('@'))) { const [u, d = ''] = v.split('@'); return u.slice(0, 2) + '•••' + (d ? '@' + d : ''); }
-    if (i.type === 'login' && provOf(i) === 'wechat') return [...v].slice(0, 2).join('') + '•••';
+    if (i.type === 'login' && (provOf(i) === 'wechat' || (provOf(i) === 'facebook' && !digitsy(v)))) return [...v].slice(0, 2).join('') + '•••';
     if (i.type !== 'phone' && i.type !== 'login') return v.slice(0, 2) + '•••';
     const digits = v.replace(/\D/g, '');
     return digits.length > 7 ? '••• •••• ' + digits.slice(-4) : digits.length >= 4 ? '•••' + digits.slice(-2) : '••••';
@@ -425,6 +442,7 @@
     login: '<svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>',
     wechat: '<svg viewBox="0 0 24 24"><path d="M9.5 4C5.4 4 2.5 6.6 2.5 9.8c0 1.8 1 3.4 2.5 4.5l-.6 2.2 2.6-1.4c.8.2 1.6.3 2.5.3h.4"/><path d="M15.3 9.3c-3.4 0-6.1 2.3-6.1 5.1s2.7 5.1 6.1 5.1c.7 0 1.4-.1 2-.3l2.2 1.2-.5-1.9c1.5-.9 2.4-2.4 2.4-4.1 0-2.8-2.7-5.1-6.1-5.1Z"/><circle class="f" cx="7" cy="8.6" r=".9"/><circle class="f" cx="11.4" cy="8.6" r=".9"/><circle class="f" cx="13.4" cy="13.8" r=".8"/><circle class="f" cx="17.2" cy="13.8" r=".8"/></svg>',
     qq: '<svg viewBox="0 0 24 24"><path d="M12 2.8c-3.3 0-5.6 2.6-5.6 6 0 .8.1 1.5.3 2.1-1.1 1.4-2.2 3.3-2.2 5 0 .9.4 1.3 1 .9.5-.3 1-.9 1.3-1.5.3 1.2 1 2.3 1.8 3.1-1 .4-1.9 1-1.9 1.6 0 .8 1.6 1.2 3.4 1.2 1.1 0 2-.2 2.6-.5h.6c.6.3 1.5.5 2.6.5 1.8 0 3.4-.4 3.4-1.2 0-.6-.9-1.2-1.9-1.6.8-.8 1.5-1.9 1.8-3.1.3.6.8 1.2 1.3 1.5.6.4 1 0 1-.9 0-1.7-1.1-3.6-2.2-5 .2-.6.3-1.3.3-2.1 0-3.4-2.3-6-5.6-6Z"/><circle class="f" cx="10" cy="8.2" r=".9"/><circle class="f" cx="14" cy="8.2" r=".9"/><path d="M8.6 11.6c2.2 1 4.6 1 6.8 0"/></svg>',
+    facebook: '<svg viewBox="0 0 24 24"><path class="f" d="M13.6 21.5v-8.1h2.7l.4-3.2h-3.1V8.2c0-.9.3-1.6 1.6-1.6h1.7V3.8c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.3H7.5v3.2h2.8v8.1h3.3Z"/></svg>',
     apple: '<svg viewBox="0 0 24 24"><path class="f" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.8-1.6 0-3.2 1-4 2.5-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.2.8 1.3 0 2.1-1.2 2.9-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.4-.9-2.4-4ZM14 5.3c.7-.8 1.1-1.9 1-3-.9 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1.1.1 2.1-.5 2.8-1.3Z"/></svg>',
   };
   const idGlyph = i => i.type === 'login' ? ICON[provOf(i)] : ICON[i.type] || ICON.login;
@@ -503,7 +521,7 @@
   // ---------- render ----------
   function renderSummary() {
     const cnt = t => state.identities.filter(i => i.type === t).length, e = cnt('email'), p = cnt('phone'), l = cnt('login'), a = state.accounts.length;
-    $('#summary').textContent = state.identities.length || a ? `${e} 个邮箱、${p} 个手机号${l ? `、${l} 个微信 / QQ` : ''}，关联着 ${a} 个网站与 App` : '先添加一个邮箱或手机号';
+    $('#summary').textContent = state.identities.length || a ? `${e} 个邮箱、${p} 个手机号${l ? `、${l} 个${lgGroup()}` : ''}，关联着 ${a} 个网站与 App` : '先添加一个邮箱或手机号';
     $('#sitesSummary').textContent = a ? `共 ${a} 个` : '';
     document.body.classList.toggle('is-empty', !state.identities.length && !a);
     const demoOn = hasDemo();
@@ -516,7 +534,7 @@
 
   function renderWallet() {
     const w = $('#wallet');
-    const d = deck(), word = { email: '邮箱', phone: '手机号', login: '微信或 QQ' }[ui.kind];
+    const d = deck(), word = { email: '邮箱', phone: '手机号', login: lgGroup() === '微信 / QQ' ? '微信或 QQ' : '微信、QQ 或 Facebook' }[ui.kind];
     renderSeg();
     w.innerHTML = d.map(i => walletCard(i)).join('') +
       (state.identities.length ? `<button class="wcard ghost ${ui.kind === 'phone' ? 'sim' : ''}" data-new="identity" data-type="${ui.kind}"><div>${ICON.plus}添加${word}</div></button>`
@@ -542,7 +560,7 @@
       $$('button', s).forEach(btn => btn.classList.toggle('on', btn.dataset.kind === ui.kind));
       $$('b', s).forEach((b, k) => b.textContent = n[k]); return;
     }
-    const names = { email: [ICON.email, '邮箱'], phone: [ICON.phone, '手机号'], login: [ICON.wechat, '微信/QQ'] };
+    const names = { email: [ICON.email, '邮箱'], phone: [ICON.phone, '手机号'], login: [ICON.wechat, lgGroup().replace(/ /g, '')] };
     s.innerHTML = '<span class="thumb"></span>' + KINDS.map((t, k) => `<button data-kind="${t}" class="${ui.kind === t ? 'on' : ''}">${names[t][0]}${names[t][1]}<b>${n[k]}</b></button>`).join('');
   }
   function switchKind(k) {
@@ -853,8 +871,8 @@
         </div>
         ${i.notes ? `<div class="sec-title">备注</div><div class="notes">${esc(i.notes)}</div>` : ''}
         ${lg && binds.length ? `<div class="sec-title">${binds.length > 1 ? `绑定的 ${binds.length} 个手机号 / 邮箱` : '绑定'}</div><div class="group">${binds.map(v => idCell(v, `${typeName(v)} ${ttl(v)}`)).join('')}</div>` : ''}
-        ${!lg ? `<div class="sec-title">绑定了这个号的微信 / QQ</div><div class="group">${bound.map(b => idCell(b, `${LOGIN[provOf(b)].name} ${display(b)}`)).join('')}
-          <button class="cell" data-new-bound="${i.id}"><span class="icon" style="background:rgba(127,127,127,.14);color:var(--tint)">${ICON.plus}</span><span class="cell-main"><span class="cell-title tint">添加绑定的 QQ / 微信</span><span class="cell-sub">自动绑定到这个${i.type === 'phone' ? '手机号' : '邮箱'}，不用再填一遍</span></span></button></div>` : ''}
+        ${!lg ? `<div class="sec-title">绑定了这个号的${lgGroup()}</div><div class="group">${bound.map(b => idCell(b, `${LOGIN[provOf(b)].name} ${display(b)}`)).join('')}
+          <button class="cell" data-new-bound="${i.id}"><span class="icon" style="background:rgba(127,127,127,.14);color:var(--tint)">${ICON.plus}</span><span class="cell-main"><span class="cell-title tint">添加绑定的 QQ / 微信 / Facebook</span><span class="cell-sub">自动绑定到这个${i.type === 'phone' ? '手机号' : '邮箱'}，不用再填一遍</span></span></button></div>` : ''}
         <div class="sec-title">${lg ? `用它登录的 ${accs.length} 个网站与 App` : `用它注册或绑定的 ${accs.length} 个网站与 App`}</div>
         <div class="cat-list" style="padding:0">${accs.map(a => reel(a)).join('')}
           <button class="reel" data-new="account" data-preset="${i.id}" style="color:var(--tint)"><span class="icon" style="background:rgba(255,255,255,.08);color:var(--tint)">${ICON.plus}</span><span class="reel-main"><span class="reel-title" style="font-weight:500">添加网站或 App</span></span></button>
@@ -892,14 +910,14 @@
     const startType = KINDS.includes(presetType) ? presetType : 'email';
     const i = existing || { type: startType, value: '', label: '', color: startType === 'login' ? LOGIN.wechat.color : COLORS[state.identities.length % COLORS.length], notes: '' };
     // 2.4: 微信 and QQ are the only login cards; an Apple ID is a flag on its email / phone
-    let type = KINDS.includes(i.type) ? i.type : 'email', color = i.color, esim = i.esim === true, apple = i.apple === true, provider = provOf(i) === 'qq' ? 'qq' : 'wechat';
+    let type = KINDS.includes(i.type) ? i.type : 'email', color = i.color, esim = i.esim === true, apple = i.apple === true, provider = LOGIN_PROVS.includes(provOf(i)) ? provOf(i) : 'wechat';
     // 2.5: several bindings (a phone and the QQ mailbox); from a phone's 「添加绑定的 QQ / 微信」 it starts bound to it
     let binds = existing ? bindsOf(i).map(v => v.id) : presetVia && idById(presetVia) ? [presetVia] : [], addNew = false;
     // a colour the user picked stays; otherwise a login card wears its provider's colour
     let touched = !!existing && !(i.type === 'login' && i.color === LOGIN[provider].color);
     const PH = { email: ['地址', 'name@example.com', 'email'], phone: ['号码', '+86 138 0000 0000', 'tel'] };
     const ph = () => type === 'login' ? [LOGIN[provider].field, LOGIN[provider].ph, 'text'] : PH[type];
-    const palette = () => { const p = type === 'login' ? [LOGIN.wechat.color, LOGIN.qq.color, ...COLORS] : [...COLORS]; if (!p.includes(color)) p.unshift(color); return p; };
+    const palette = () => { const p = type === 'login' ? [LOGIN.wechat.color, LOGIN.qq.color, LOGIN.facebook.color, ...COLORS] : [...COLORS]; if (!p.includes(color)) p.unshift(color); return p; };
     const colorsHtml = () => palette().map(c => `<button class="color ${c === color ? 'active' : ''}" style="--c:${c};--g:${skin(c)}" data-c="${c}" aria-label="${SKINS[c] ? SKINS[c][0] : c}"><span>${SKINS[c] ? SKINS[c][0] : ''}</span></button>`).join('');
     const viaHtml = () => { const opts = state.identities.filter(x => (x.type === 'email' || x.type === 'phone') && x.id !== existing?.id);
       return `<button class="check-cell ${binds.length || addNew ? '' : 'on'}" data-via=""><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">不绑定</span></span>${ICON.tick}</button>` +
@@ -909,8 +927,8 @@
     openSheet(`${bar('取消', existing ? '编辑' : '新身份', existing ? '保存' : '添加', 'id="saveIdentity"')}
       <div class="sheet-body form">
         <div class="preview" id="preview"></div>
-        <div class="seg-inline three" id="typeSeg" style="--k:${KINDS.indexOf(type)}"><span class="thumb"></span><button data-v="email">邮箱</button><button data-v="phone">手机号</button><button data-v="login">微信 / QQ</button></div>
-        <div id="provBox" ${type === 'login' ? '' : 'hidden'}><div class="prov-pills" id="provPills"><button data-p="wechat" class="${provider === 'wechat' ? 'on' : ''}">${ICON.wechat}微信</button><button data-p="qq" class="${provider === 'qq' ? 'on' : ''}">${ICON.qq}QQ</button></div></div>
+        <div class="seg-inline three" id="typeSeg" style="--k:${KINDS.indexOf(type)}"><span class="thumb"></span><button data-v="email">邮箱</button><button data-v="phone">手机号</button><button data-v="login">社交账号</button></div>
+        <div id="provBox" ${type === 'login' ? '' : 'hidden'}><div class="prov-pills" id="provPills"><button data-p="wechat" class="${provider === 'wechat' ? 'on' : ''}">${ICON.wechat}微信</button><button data-p="qq" class="${provider === 'qq' ? 'on' : ''}">${ICON.qq}QQ</button><button data-p="facebook" class="${provider === 'facebook' ? 'on' : ''}">${ICON.facebook}Facebook</button></div></div>
         <div class="group" style="margin-top:16px">
           <div class="field" id="valueField"><label id="valueLabel">${l0}</label><input id="fValue" value="${esc(i.value)}" inputmode="${m0}" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${p0}"></div>
           <div class="field"><label>标签</label><input id="fLabel" value="${esc(i.label)}" placeholder="主力、小号、工作…"></div>
@@ -982,8 +1000,8 @@
             const n = ensureIdentity({ type: t, value: nv }).id; if (!bind.includes(n)) bind.push(n);
           }
         }
-        // a QQ whose QQ is an email you already have is bound to that email too, without typing it twice
-        if (type === 'login' && provider === 'qq' && value.includes('@')) { const m = state.identities.find(x => x.type === 'email' && normEmail(x.value) === normEmail(value)); if (m && !bind.includes(m.id)) bind.push(m.id); }
+        // a QQ / Facebook whose value is an email (or phone) you already have is bound to it too, without typing it twice
+        if (type === 'login') for (const m of autoBinds(provider, value)) if (!bind.includes(m)) bind.push(m);
         const data = { type, value, label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim() };
         if (type === 'phone' && esim) data.esim = true;
         if (type !== 'login' && apple) data.apple = true;
@@ -1060,7 +1078,7 @@
   }
 
   // 怎么登录 / 用哪个身份: every email, phone, 微信 and QQ in one list (Apple IDs badged), and 新建 only when none fits
-  const pickRank = i => i.type === 'email' ? 0 : i.type === 'phone' ? 1 : provOf(i) === 'qq' ? 3 : 2;
+  const pickRank = i => i.type === 'email' ? 0 : i.type === 'phone' ? 1 : provOf(i) === 'facebook' ? 4 : provOf(i) === 'qq' ? 3 : 2;
   function idPicksHtml(sel) {
     // 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to: "QQ •••45 · 绑定 尾号 7553"
     const cell = i => { const lg = i.type === 'login', bt = lg ? bindTag(i) : '';
@@ -1070,9 +1088,9 @@
     for (const i of sorted.filter(x => x.type === 'login')) { const b = viaOf(i); if (b) { if (!under.has(b.id)) under.set(b.id, []); under.get(b.id).push(i); } else loose.push(i); }
     const list = sorted.filter(i => i.type !== 'login').flatMap(i => [i, ...(under.get(i.id) || [])]).concat(loose);
     return `<div class="sec-title">怎么登录 / 用哪个身份</div><div class="group id-picks" id="idPicks">${list.map(cell).join('')}
-        <button class="check-cell" id="newIdBtn"><i style="background:var(--tint)"></i><span class="cell-main"><span class="cell-title" style="color:var(--tint)">新建身份</span><span class="cell-sub">${list.length ? '上面都不是，再新建一个邮箱、手机号、微信或 QQ' : '先建一个邮箱、手机号、微信或 QQ'}</span></span></button></div>
+        <button class="check-cell" id="newIdBtn"><i style="background:var(--tint)"></i><span class="cell-main"><span class="cell-title" style="color:var(--tint)">新建身份</span><span class="cell-sub">${list.length ? '上面都不是，再新建一个邮箱、手机号、微信、QQ 或 Facebook' : '先建一个邮箱、手机号、微信、QQ 或 Facebook'}</span></span></button></div>
       <div id="newIdBox" hidden>
-        <div class="prov-pills" id="nType"><button data-v="email">${ICON.email}邮箱</button><button data-v="phone">${ICON.phone}手机号</button><button data-v="wechat">${ICON.wechat}微信</button><button data-v="qq">${ICON.qq}QQ</button></div>
+        <div class="prov-pills" id="nType"><button data-v="email">${ICON.email}邮箱</button><button data-v="phone">${ICON.phone}手机号</button><button data-v="wechat">${ICON.wechat}微信</button><button data-v="qq">${ICON.qq}QQ</button><button data-v="facebook">${ICON.facebook}Facebook</button></div>
         <div class="group" style="margin-top:10px"><div class="field"><input id="nValue" autocapitalize="off" autocorrect="off" spellcheck="false"></div></div>
         <div id="nViaBox" hidden><div class="sec-title">绑定的手机号/邮箱（从已有的里选）</div><div class="group" id="nVia"></div></div>
         <button class="btn-filled" id="nMake" style="width:100%;margin-top:12px">添加并选上</button>
@@ -1082,11 +1100,11 @@
     $$('#idPicks .check-cell[data-id]').forEach(b => b.onclick = () => { const id = b.dataset.id; sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on'); });
     const btn = $('#newIdBtn'); if (!btn) return;
     let nt = 'email', nvia = '';
-    const PHN = { email: ['name@example.com', 'email'], phone: ['+86 138 0000 0000', 'tel'], wechat: ['微信号（wxid 或自定义）', 'text'], qq: ['QQ 号或 QQ 邮箱', 'text'] };
+    const PHN = { email: ['name@example.com', 'email'], phone: ['+86 138 0000 0000', 'tel'], wechat: ['微信号（wxid 或自定义）', 'text'], qq: ['QQ 号或 QQ 邮箱', 'text'], facebook: ['Facebook 用户名、ID、邮箱或手机号', 'text'] };
     const paint = () => {
       $$('#nType button').forEach(b => b.classList.toggle('on', b.dataset.v === nt));
       const f = $('#nValue'); f.placeholder = PHN[nt][0]; f.inputMode = PHN[nt][1];
-      const lg = nt === 'wechat' || nt === 'qq'; $('#nViaBox').hidden = !lg;
+      const lg = LOGIN_PROVS.includes(nt); $('#nViaBox').hidden = !lg;
       if (!lg) return;
       const opts = state.identities.filter(x => x.type === 'email' || x.type === 'phone');
       $('#nVia').innerHTML = `<button class="check-cell ${nvia ? '' : 'on'}" data-v=""><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">不绑定</span></span>${ICON.tick}</button>` +
@@ -1103,7 +1121,7 @@
       const made = had || ensureIdentity(t);
       if (!had && t.type === 'login') {
         const v = nvia ? [nvia] : [];
-        if (nt === 'qq' && value.includes('@')) { const m = state.identities.find(x => x.type === 'email' && normEmail(x.value) === normEmail(value)); if (m && !v.includes(m.id)) v.push(m.id); }
+        for (const m of autoBinds(nt, value)) if (!v.includes(m)) v.push(m);
         setBinds(made, v);
       }
       sel.add(made.id);
@@ -1491,7 +1509,7 @@
   // ---------- card order ----------
   function orderSheet() {
     if (!state.identities.length) return toast('还没有邮箱或手机号');
-    const kinds = [['email', '邮箱'], ['phone', '手机号'], ['login', '微信 / QQ']].filter(([k]) => state.identities.some(i => i.type === k));
+    const kinds = [['email', '邮箱'], ['phone', '手机号'], ['login', lgGroup()]].filter(([k]) => state.identities.some(i => i.type === k));
     kinds.sort((a, b) => (b[0] === ui.kind) - (a[0] === ui.kind));
     const row = i => `<div class="ord" data-oid="${i.id}">
         <span class="ord-sw ${i.type === 'phone' ? 'sim' : ''}" style="--c:${i.color};--g:${skin(i.color)}">${isESim(i) ? '<b class="esim-t">eSIM</b>' : idGlyph(i)}</span>
@@ -1679,7 +1697,7 @@
     if (!spotItems.length) { box.innerHTML = `<div class="spot-empty">没有找到“${esc(q)}”<br><button class="btn-filled" data-quick="${esc(q)}">添加“${esc(q)}”</button></div>`; return; }
     box.innerHTML =
       (accs.length ? `<div class="sec-title">网站与 App</div>${accs.map(a => reel(a).replace(`<span class="reel-title">${esc(a.name)}`, `<span class="reel-title">${hl(a.name, q)}`)).join('')}` : '') +
-      (ids.length ? `<div class="sec-title">邮箱、手机号、微信与 QQ</div><div class="group">${ids.map(i => `<button class="cell" data-identity="${i.id}">${idIcon(i)}<span class="cell-main"><span class="cell-title">${isShown(i) ? hl(i.value, q) : esc(display(i))}</span><span class="cell-sub">${esc(lbl(i.label || ''))}${i.label ? '，' : ''}${accountsOf(i.id).length} 个网站与 App</span></span>${ICON.chev}</button>`).join('')}</div>` : '');
+      (ids.length ? `<div class="sec-title">邮箱、手机号与社交账号</div><div class="group">${ids.map(i => `<button class="cell" data-identity="${i.id}">${idIcon(i)}<span class="cell-main"><span class="cell-title">${isShown(i) ? hl(i.value, q) : esc(display(i))}</span><span class="cell-sub">${esc(lbl(i.label || ''))}${i.label ? '，' : ''}${accountsOf(i.id).length} 个网站与 App</span></span>${ICON.chev}</button>`).join('')}</div>` : '');
     markSpot();
     $$('#spotResults .reel, #spotResults .cell').forEach((el, k) => el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 300, delay: k * 20, easing: 'ease-out', fill: 'backwards' }));
   }
@@ -1989,7 +2007,7 @@
       }
       box.style.height = H + 'px';
       box.innerHTML = `<svg class="threads" viewBox="0 0 ${W} ${H}" style="width:${W}px;height:${H}px" aria-hidden="true">${paths.join('')}</svg>
-        ${pos.map((p, k) => (k === 0 || brk.has(k)) ? `<span class="mgroup" style="top:${k ? p.y - 22 : 0}px">${p.i.type === 'phone' ? '手机号' : p.i.type === 'login' ? '微信 / QQ' : '邮箱'}</span>` : '').join('')}
+        ${pos.map((p, k) => (k === 0 || brk.has(k)) ? `<span class="mgroup" style="top:${k ? p.y - 22 : 0}px">${p.i.type === 'phone' ? '手机号' : p.i.type === 'login' ? lgGroup() : '邮箱'}</span>` : '').join('')}
         ${pos.map(p => { const c = nodeAccs(p.ids).length, ap = p.ids.some(x => idById(x)?.apple === true), bt = p.i.type === 'login' ? bindTag(p.i) : '';
           // bindings (微信 → 手机号) are not threads: a small tag on the node says which number, the detail says the rest
           return `<button class="mcard${p.i.type === 'phone' ? ' sim' : ''}" data-map-identity="${p.i.id}" style="top:${p.y}px;left:${IN}px;width:${L}px;--c:${p.i.color};--g:${skin(p.i.color)}"><span class="mk">${idGlyph(p.i)}<b>${c}</b>${ap ? `<em class="mtag apple" aria-label="Apple ID">${ICON.apple}</em>` : ''}${bt ? `<em class="mtag">${esc(bt)}</em>` : ''}</span><span class="mv">${esc(ttl(p.i))}</span>${p.i.label ? `<span class="ms">${esc(display(p.i))}</span>` : ''}</button>`; }).join('')}

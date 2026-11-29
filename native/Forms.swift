@@ -23,8 +23,8 @@ struct IdentityForm: View {
   init(existing: Identity?, type: String, defaultColor: String, presetVia: String? = nil) {
     self.existing = existing
     let t = existing?.type ?? type
-    // 2.4: 微信 and QQ are the only login cards; an Apple ID is a flag on its email / phone
-    let p = existing?.provider == "qq" ? "qq" : "wechat"
+    // 2.4: 微信, QQ (and Facebook) are the only login cards; an Apple ID is a flag on its email / phone
+    let p = existing.flatMap { e in LOGIN_PROVIDERS.contains(e.provider ?? "") ? e.provider : nil } ?? "wechat"
     baseColor = defaultColor
     _type = State(initialValue: t)
     _value = State(initialValue: existing?.value ?? "")
@@ -42,14 +42,14 @@ struct IdentityForm: View {
     switch type {
     case "email": return "name@example.com"
     case "phone": return "+86 138 0000 0000"
-    default: return provider == "qq" ? "QQ 号或 QQ 邮箱" : "wxid 或自定义微信号"
+    default: return provider == "qq" ? "QQ 号或 QQ 邮箱" : provider == "facebook" ? "用户名、ID、邮箱或手机号" : "wxid 或自定义微信号"
     }
   }
   var sample: String {
     switch type {
     case "email": return "name@example.com"
     case "phone": return "+86 138 0000 0000"
-    default: return provider == "qq" ? "10001" : "wxid_example"
+    default: return provider == "qq" ? "10001" : provider == "facebook" ? "atlas.fb" : "wxid_example"
     }
   }
   /// emails and phones a login card can be bound to
@@ -87,7 +87,7 @@ struct IdentityForm: View {
           Picker("类型", selection: $type) {
             Text("邮箱").tag("email")
             Text("手机号").tag("phone")
-            Text("微信 / QQ").tag("login")
+            Text("社交账号").tag("login")
           }.pickerStyle(.segmented)
         }
         .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
@@ -96,6 +96,7 @@ struct IdentityForm: View {
             HStack(spacing: 10) {
               providerPill("wechat", "微信")
               providerPill("qq", "QQ")
+              providerPill("facebook", "Facebook")
             }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
           }
@@ -108,6 +109,7 @@ struct IdentityForm: View {
         } header: { Text(fieldTitle) } footer: {
           if let d = dup { Text("已经有这个\(d.kindName)了（\(store.title(d))），不用重复添加。") }
           else if isLogin && provider == "qq" && !trimmed.isEmpty && !valid { Text("QQ 号是 5 到 12 位数字，或填 QQ 邮箱。") }
+          else if isLogin && provider == "facebook" && !trimmed.isEmpty, let e = idValueError("facebook", trimmed) { Text(e) }
         }
         if !isLogin {
           Section {
@@ -196,7 +198,7 @@ struct IdentityForm: View {
     switch type {
     case "email": return "地址"
     case "phone": return "号码"
-    default: return provider == "qq" ? "QQ 号" : "微信号"
+    default: return provider == "qq" ? "QQ 号" : provider == "facebook" ? "Facebook 账号" : "微信号"
     }
   }
 
@@ -205,7 +207,7 @@ struct IdentityForm: View {
     return Button { withAnimation(Motion.snappy) { provider = p } } label: {
       HStack(spacing: 6) {
         LoginGlyph(provider: p, size: 15, filled: true)
-        Text(name).font(.system(size: 15, weight: .semibold))
+        Text(name).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
       }
       .frame(maxWidth: .infinity).frame(height: 40)
       .foregroundStyle(on ? Color.white : Color.primary)
@@ -224,9 +226,8 @@ struct IdentityForm: View {
       let n = viaNew.trimmingCharacters(in: .whitespaces)
       if !n.isEmpty { let id = store.ensureIdentity(type: n.contains("@") ? "email" : "phone", value: n).0; if !bound.contains(id) { bound.append(id) } }
     }
-    // a QQ whose QQ is an email you already have: bind it to that email too, instead of typing it twice
-    if isL && provider == "qq" && v.contains("@"),
-       let m = store.data.identities.first(where: { $0.type == "email" && normEmail($0.value) == normEmail(v) }), !bound.contains(m.id) { bound.append(m.id) }
+    // a QQ / Facebook whose value is an email (or phone) you already have: bind it to that too, instead of typing it twice
+    if isL { for m in autoBinds(store.data, provider: provider, value: v) where !bound.contains(m) { bound.append(m) } }
     let ap = !isL && apple
     if let e = existing {
       store.mutate("已保存") { s in
@@ -440,7 +441,7 @@ struct AccountForm: View {
   }
 }
 
-/// 怎么登录 / 用哪个身份: every email, phone, 微信 and QQ in one list (Apple IDs badged), and 新建 only
+/// 怎么登录 / 用哪个身份: every email, phone, 微信, QQ and Facebook in one list (Apple IDs badged), and 新建 only
 /// when none fits. A value that already exists is never typed in again: 新建 picks the existing card.
 struct IdentityPicks: View {
   @Environment(Store.self) var store
@@ -449,7 +450,7 @@ struct IdentityPicks: View {
   /// 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to; unbound ones come last
   var list: [Identity] {
     let x = store.index
-    let logins = x.logins.filter { !$0.isQQ } + x.logins.filter(\.isQQ)
+    let logins = x.logins.filter { !$0.isQQ && !$0.isFacebook } + x.logins.filter(\.isQQ) + x.logins.filter(\.isFacebook)
     var under: [String: [Identity]] = [:], loose: [Identity] = []
     for l in logins { if let v = store.via(l) { under[v.id, default: []].append(l) } else { loose.append(l) } }
     return (x.emails + x.phones).flatMap { [$0] + (under[$0.id] ?? []) } + loose
@@ -482,7 +483,7 @@ struct IdentityPicks: View {
       .sensoryFeedback(.selection, trigger: on)
     }
     Button { creating = true } label: {
-      Label(list.isEmpty ? "新建身份（邮箱、手机号、微信或 QQ）" : "新建身份", systemImage: "plus.circle.fill")
+      Label(list.isEmpty ? "新建身份（邮箱、手机号、微信、QQ 或 Facebook）" : "新建身份", systemImage: "plus.circle.fill")
     }
     .sheet(isPresented: $creating) {
       QuickIdentitySheet { id in withAnimation(Motion.snappy) { if !selected.contains(id) { selected.append(id) } } }
@@ -518,7 +519,7 @@ struct QuickIdentitySheet: View {
   @State private var via = ""
   @FocusState private var focused: Bool
 
-  var isLogin: Bool { kind == "wechat" || kind == "qq" }
+  var isLogin: Bool { LOGIN_PROVIDERS.contains(kind) }
   var type: String { isLogin ? "login" : kind }
   var trimmed: String { value.trimmingCharacters(in: .whitespaces) }
   var hit: Identity? { store.existing(type: type, provider: isLogin ? kind : nil, value: trimmed) }
@@ -528,6 +529,7 @@ struct QuickIdentitySheet: View {
     case "phone": return "+86 138 0000 0000"
     case "wechat": return "wxid 或自定义微信号"
     case "qq": return "QQ 号或 QQ 邮箱"
+    case "facebook": return "Facebook 用户名、ID、邮箱或手机号"
     default: return "name@example.com"
     }
   }
@@ -541,6 +543,7 @@ struct QuickIdentitySheet: View {
             Text("手机号").tag("phone")
             Text("微信").tag("wechat")
             Text("QQ").tag("qq")
+            Text("Facebook").tag("facebook")
           }.pickerStyle(.segmented)
           TextField(placeholder, text: $value)
             .keyboardType(kind == "email" ? .emailAddress : kind == "phone" ? .phonePad : kind == "qq" ? .numbersAndPunctuation : .asciiCapable)
@@ -572,6 +575,7 @@ struct QuickIdentitySheet: View {
 
   func done() {
     if let h = hit { onDone(h.id); dismiss(); return }
+    // (ensureIdentity also binds a QQ / Facebook typed as an email or phone you already have)
     let r = store.ensureIdentity(type: type, value: trimmed, provider: isLogin ? kind : nil, via: isLogin && !via.isEmpty ? via : nil)
     onDone(r.0)
     dismiss()

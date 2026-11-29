@@ -781,6 +781,8 @@ html[data-theme=light] .hero-edit{background:#e5e5ea}
 .prov-pills button:active{transform:scale(.95)}
 .prov-pills button.on[data-p=wechat]{background:#07c160;color:#fff}
 .prov-pills button.on[data-p=qq]{background:#12b7f5;color:#fff}
+.prov-pills button.on[data-p=facebook]{background:#1877f2;color:#fff}
+.wcard.lg-facebook .wc-kind svg{width:21px;height:21px}
 .wcard.lg-qq .wc-kind svg{width:21px;height:21px}
 .prov-pills button.on[data-p=apple]{background:#e5e5ea;color:#000}
 html[data-theme=light] .prov-pills button.on[data-p=apple]{background:#1d1d1f;color:#fff}

@@ -316,9 +316,8 @@ object Store {
     val v = value.trim()
     existing(type, provider, v)?.let { return it.id to true }
     val bound = binds.toMutableList()
-    // a QQ whose QQ is an email you already have is bound to that email, without typing it twice
-    if (type == "login" && provider == "qq" && v.contains('@'))
-      data.identities.firstOrNull { it.type == "email" && normEmail(it.value) == normEmail(v) }?.id?.let { if (it !in bound) bound += it }
+    // a QQ / Facebook whose value is an email (or phone) you already have is bound to it, without typing it twice
+    if (type == "login") autoBinds(data, provider, v).forEach { if (it !in bound) bound += it }
     val color = if (type == "login") providerColor(provider) else COLORS[data.identities.size % COLORS.size]
     val i = Identity(newID(), type, v, "", color, "", provider = if (type == "login") provider else null).let { if (type == "login") it.withBinds(bound) else it }
     mutate(null, undo = false) { it.copy(identities = it.identities + i) }

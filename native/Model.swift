@@ -61,7 +61,7 @@ struct Identity: Codable, Identifiable, Hashable {
   var order: Double? = nil
   /// phone only: an eSIM (no physical card). Written only when true; the key is omitted otherwise.
   var esim: Bool? = nil
-  /// login only: "wechat" | "qq" ("apple" only in data older than 2.4; converted on load)
+  /// login only: "wechat" | "qq" | "facebook" ("apple" only in data older than 2.4; converted on load)
   var provider: String? = nil
   /// email / phone: this address or number is also an Apple ID (2.4). Written only when true.
   var apple: Bool? = nil
@@ -146,15 +146,21 @@ struct Identity: Codable, Identifiable, Hashable {
   /// 2.4: an email / phone that is also an Apple ID
   var isAppleID: Bool { !isLogin && apple == true }
   var isQQ: Bool { isLogin && provider == "qq" }
-  /// "wechat" | "qq" | "apple" for a login card (anything unknown reads as 微信)
-  var loginProvider: String { isApple ? "apple" : isQQ ? "qq" : "wechat" }
-  /// 微信 / QQ (login cards), 手机号, 邮箱
-  var kindName: String { isLogin ? (isApple ? "Apple 账户" : isQQ ? "QQ" : "微信") : isPhone ? "手机号" : "邮箱" }
+  var isFacebook: Bool { isLogin && provider == "facebook" }
+  /// "wechat" | "qq" | "facebook" | "apple" for a login card (anything unknown reads as 微信)
+  var loginProvider: String { isApple ? "apple" : isQQ ? "qq" : isFacebook ? "facebook" : "wechat" }
+  /// 微信 / QQ / Facebook (login cards), 手机号, 邮箱
+  var kindName: String { isLogin ? loginName(loginProvider) : isPhone ? "手机号" : "邮箱" }
 }
 
 // MARK: - 2.4: one identity per email / phone; Apple ID is a flag on it (mirrors app.js / Model.kt)
 
 func normEmail(_ v: String) -> String { v.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+/// a Facebook value that is a phone number or numeric ID (digits, spaces, + - ( ))
+func digitsy(_ v: String) -> Bool {
+  let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+  return !t.isEmpty && t.contains(where: { $0.isASCII && $0.isNumber }) && t.allSatisfy { ($0.isASCII && $0.isNumber) || " +-()".contains($0) }
+}
 func normPhone(_ v: String) -> String {
   var d = v.filter { $0.isASCII && $0.isNumber }
   if d.hasPrefix("0086") { d.removeFirst(4) } else if d.hasPrefix("86") && d.count == 13 { d.removeFirst(2) }
@@ -170,6 +176,7 @@ func idKey(type: String, provider: String?, value: String) -> String? {
   case "login":
     if provider == "apple" { return nil }
     if provider == "qq" { return "q:" + (v.contains("@") ? normEmail(v) : v.filter { $0.isASCII && $0.isNumber }) }
+    if provider == "facebook" { return "f:" + (v.contains("@") ? normEmail(v) : digitsy(v) ? normPhone(v) : v.lowercased()) }
     return "w:" + v.lowercased()
   default: return nil
   }
@@ -259,7 +266,7 @@ func maskValue(_ i: Identity) -> String {
     let parts = v.split(separator: "@", maxSplits: 1).map(String.init)
     return String((parts.first ?? "").prefix(2)) + "•••" + (parts.count > 1 ? "@" + parts[1] : "")
   }
-  if i.isLogin && !i.isQQ && !i.isApple { return String(v.prefix(2)) + "•••" }
+  if i.isLogin && !i.isQQ && !i.isApple && !(i.isFacebook && digitsy(v)) { return String(v.prefix(2)) + "•••" }
   let digits = v.filter(\.isNumber)
   if digits.count > 7 { return "••• •••• " + String(digits.suffix(4)) }
   return digits.count >= 4 ? "•••" + String(digits.suffix(2)) : "••••"
@@ -267,7 +274,7 @@ func maskValue(_ i: Identity) -> String {
 /// 2.5 level 2: a label or username with all but its first character hidden
 func maskName(_ s: String) -> String { s.isEmpty ? s : String(s.prefix(1)) + "•••" }
 
-/// what's wrong with a value for this kind ("email" | "phone" | "wechat" | "qq"), or nil when it's fine
+/// what's wrong with a value for this kind ("email" | "phone" | "wechat" | "qq" | "facebook"), or nil when it's fine
 func idValueError(_ kind: String, _ value: String) -> String? {
   let v = value.trimmingCharacters(in: .whitespaces)
   let mail = v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil
@@ -275,12 +282,31 @@ func idValueError(_ kind: String, _ value: String) -> String? {
   case "email": return mail ? nil : "邮箱地址格式不对"
   case "phone": return v.filter(\.isNumber).count >= 5 ? nil : "手机号至少要 5 位数字"
   case "qq": return loginValueValid(provider: "qq", value: v) ? nil : "QQ 号是 5 到 12 位数字，或填 QQ 邮箱"
+  case "facebook": return v.isEmpty ? "填一下 Facebook 用户名、ID、邮箱或手机号" : loginValueValid(provider: "facebook", value: v) ? nil : "邮箱地址格式不对"
   default: return v.isEmpty ? "填一下微信号" : nil
   }
 }
 
 let KINDS = ["email", "phone", "login"]
-func loginDefaultColor(_ provider: String) -> String { provider == "apple" ? "#1d1d1f" : provider == "qq" ? "#12b7f5" : "#07c160" }
+func loginDefaultColor(_ provider: String) -> String { provider == "apple" ? "#1d1d1f" : provider == "qq" ? "#12b7f5" : provider == "facebook" ? "#1877f2" : "#07c160" }
+/// the login cards you can make, in picker order
+let LOGIN_PROVIDERS = ["wechat", "qq", "facebook"]
+/// a login provider in words ("apple": pre-2.4 data only)
+func loginName(_ provider: String) -> String { provider == "apple" ? "Apple 账户" : provider == "qq" ? "QQ" : provider == "facebook" ? "Facebook" : "微信" }
+/// the login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card (mirrors app.js lgGroup)
+func loginGroupName(_ d: AtlasData) -> String { d.identities.contains(where: { $0.isFacebook }) ? "社交账号" : "微信 / QQ" }
+/// a QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice
+func autoBinds(_ d: AtlasData, provider: String?, value: String) -> [String] {
+  let v = value.trimmingCharacters(in: .whitespaces)
+  var out: [String] = []
+  if provider == "qq" || provider == "facebook", v.contains("@"),
+     let m = d.identities.first(where: { $0.type == "email" && normEmail($0.value) == normEmail(v) }) { out.append(m.id) }
+  if provider == "facebook", digitsy(v) {
+    let n = normPhone(v)
+    if !n.isEmpty, let m = d.identities.first(where: { $0.type == "phone" && normPhone($0.value) == n }) { out.append(m.id) }
+  }
+  return out
+}
 /// 微信号: at least one character. QQ: a 5–12 digit number or an email. Apple ID: an email, or a phone number (≥5 digits).
 func loginValueValid(provider: String, value: String) -> Bool {
   let v = value.trimmingCharacters(in: .whitespaces)
@@ -289,6 +315,7 @@ func loginValueValid(provider: String, value: String) -> Bool {
     let d = v.filter { $0 != " " }
     return (d.count >= 5 && d.count <= 12 && d.allSatisfy(\.isNumber)) || v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil
   }
+  if provider == "facebook" { return !v.contains("@") || v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil }
   if provider != "apple" { return true }
   if v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil { return true }
   return v.allSatisfy { $0.isNumber || " +-()".contains($0) } && v.filter(\.isNumber).count >= 5
@@ -761,9 +788,8 @@ final class Store {
     let v = value.trimmingCharacters(in: .whitespaces)
     if let k = idKey(type: type, provider: provider, value: v), let hit = data.identities.first(where: { idKey($0) == k }) { return (hit.id, true) }
     var bound = binds
-    // a QQ whose QQ is an email you already have is bound to that email too, without typing it twice
-    if type == "login", provider == "qq", v.contains("@"),
-       let m = data.identities.first(where: { $0.type == "email" && normEmail($0.value) == normEmail(v) }), !bound.contains(m.id) { bound.append(m.id) }
+    // a QQ / Facebook whose value is an email (or phone) you already have is bound to it too, without typing it twice
+    if type == "login" { for m in autoBinds(data, provider: provider, value: v) where !bound.contains(m) { bound.append(m) } }
     let color = type == "login" ? loginDefaultColor(provider ?? "wechat") : COLORS[data.identities.count % COLORS.count]
     var i = Identity(type: type, value: v, color: color, provider: type == "login" ? provider : nil)
     if type == "login" { i.setBinds(bound) }

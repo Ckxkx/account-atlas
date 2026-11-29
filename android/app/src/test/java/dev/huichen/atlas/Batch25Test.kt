@@ -147,6 +147,9 @@ class Batch25Test {
     assertEquals("wx•••", maskValue(Identity("3", "login", "wxid_abc", provider = "wechat")))
     assertEquals("•••45", maskValue(Identity("4", "login", "12345", provider = "qq")))
     assertEquals("12•••@qq.com", maskValue(Identity("5", "login", "12345@qq.com", provider = "qq")))
+    assertEquals("zu•••", maskValue(Identity("6", "login", "zuck.atlas", provider = "facebook")))
+    assertEquals("me•••@example.com", maskValue(Identity("7", "login", "me@example.com", provider = "facebook")))
+    assertEquals("••• •••• 1234", maskValue(Identity("8", "login", "+86 138 0000 1234", provider = "facebook")))
     assertEquals("主•••", maskName("主力邮箱"))
     assertEquals("", maskName(""))
     val all = listOf("abcdef@gmail.com", "+86 138 0000 7553").map { maskValue(Identity("x", if (it.contains('@')) "email" else "phone", it)) }

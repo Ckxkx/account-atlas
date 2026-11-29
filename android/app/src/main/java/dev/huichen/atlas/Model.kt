@@ -46,7 +46,7 @@ data class Identity(
   @Serializable(with = MsSerializer::class) val order: Double? = null,
   /** Phone only: an eSIM (no physical card). Written only when true; key omitted otherwise. */
   val esim: Boolean? = null,
-  /** Login only: "wechat" | "qq" ("apple" only in data older than 2.4, converted on load). Key omitted for email / phone. */
+  /** Login only: "wechat" | "qq" | "facebook" ("apple" only in data older than 2.4, converted on load). Key omitted for email / phone. */
   val provider: String? = null,
   /** Login only: id of the email / phone identity this login is bound to. Key omitted when empty. */
   val via: String? = null,
@@ -79,12 +79,16 @@ data class Identity(
   /** 2.4: an email / phone that is also an Apple ID */
   val isAppleID get() = !isLogin && apple == true
   val isQQ get() = isLogin && provider == "qq"
-  val isWechat get() = isLogin && !isApple && !isQQ
+  val isFacebook get() = isLogin && provider == "facebook"
+  /** 微信, and any login whose provider this build doesn't know (as before) */
+  val isWechat get() = isLogin && !isApple && !isQQ && !isFacebook
 }
 
 // MARK: 2.4 — one identity per email / phone; Apple ID is a flag on it (mirrors app.js / Model.swift)
 
 fun normEmail(v: String) = v.trim().lowercase()
+/** A Facebook value that is a phone number or numeric ID (digits, spaces, + - ( )). */
+fun digitsy(v: String): Boolean { val t = v.trim(); return t.isNotEmpty() && t.any { it.isDigit() } && t.all { it.isDigit() || it in " +-()" } }
 fun normPhone(v: String): String {
   var d = v.filter { it in '0'..'9' }
   if (d.startsWith("0086")) d = d.drop(4) else if (d.startsWith("86") && d.length == 13) d = d.drop(2)
@@ -100,6 +104,7 @@ fun idKey(type: String, provider: String?, value: String): String? {
     "login" -> when (provider) {
       "apple" -> null
       "qq" -> "q:" + (if (v.contains('@')) normEmail(v) else v.filter { it in '0'..'9' })
+      "facebook" -> "f:" + (if (v.contains('@')) normEmail(v) else if (digitsy(v)) normPhone(v) else v.lowercase())
       else -> "w:" + v.lowercase()
     }
     else -> null
@@ -186,7 +191,7 @@ fun maskValue(i: Identity): String {
     val parts = v.split("@", limit = 2)
     return parts[0].take(2) + "•••" + (if (parts.size > 1) "@" + parts[1] else "")
   }
-  if (i.isLogin && !i.isQQ && !i.isApple) return v.take(2) + "•••"
+  if (i.isWechat || (i.isFacebook && !digitsy(v))) return v.take(2) + "•••"
   val digits = v.filter { it.isDigit() }
   return if (digits.length > 7) "••• •••• " + digits.takeLast(4) else if (digits.length >= 4) "•••" + digits.takeLast(2) else "••••"
 }
@@ -232,13 +237,14 @@ object Demo {
   }
 }
 
-/** What's wrong with a value for this kind ("email" | "phone" | "wechat" | "qq"), or null when it's fine. */
+/** What's wrong with a value for this kind ("email" | "phone" | "wechat" | "qq" | "facebook"), or null when it's fine. */
 fun idValueError(kind: String, value: String): String? {
   val v = value.trim()
   return when (kind) {
     "email" -> if (Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)) null else "邮箱地址格式不对"
     "phone" -> if (v.count { it.isDigit() } >= 5) null else "手机号至少要 5 位数字"
     "qq" -> if (validLogin("qq", v)) null else "QQ 号是 5 到 12 位数字，或填 QQ 邮箱"
+    "facebook" -> if (v.isEmpty()) "填一下 Facebook 用户名、ID、邮箱或手机号" else if (validLogin("facebook", v)) null else "邮箱地址格式不对"
     else -> if (v.isEmpty()) "填一下微信号" else null
   }
 }
@@ -247,10 +253,25 @@ fun idValueError(kind: String, value: String): String? {
 val KINDS = listOf("email", "phone", "login")
 fun kindRank(t: String) = KINDS.indexOf(t).let { if (it < 0) KINDS.size else it }
 
-fun providerName(p: String?) = when (p) { "apple" -> "Apple 账户"; "qq" -> "QQ"; else -> "微信" }   // apple: pre-2.4 data only
-fun providerColor(p: String?) = when (p) { "apple" -> "#1d1d1f"; "qq" -> "#12b7f5"; else -> "#07c160" }
+fun providerName(p: String?) = when (p) { "apple" -> "Apple 账户"; "qq" -> "QQ"; "facebook" -> "Facebook"; else -> "微信" }   // apple: pre-2.4 data only
+fun providerColor(p: String?) = when (p) { "apple" -> "#1d1d1f"; "qq" -> "#12b7f5"; "facebook" -> "#1877f2"; else -> "#07c160" }
+/** The login cards you can make, in picker order. */
+val LOGIN_PROVIDERS = listOf("wechat", "qq", "facebook")
+/** The login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card (mirrors app.js lgGroup). */
+fun loginGroupName(d: AtlasData) = if (d.identities.any { it.isFacebook }) "社交账号" else "微信 / QQ"
+/** A QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice. */
+fun autoBinds(d: AtlasData, provider: String?, value: String): List<String> {
+  val v = value.trim(); val out = ArrayList<String>()
+  if ((provider == "qq" || provider == "facebook") && v.contains('@'))
+    d.identities.firstOrNull { it.type == "email" && normEmail(it.value) == normEmail(v) }?.let { out += it.id }
+  if (provider == "facebook" && digitsy(v)) {
+    val n = normPhone(v)
+    if (n.isNotEmpty()) d.identities.firstOrNull { it.type == "phone" && normPhone(it.value) == n }?.let { out += it.id }
+  }
+  return out
+}
 
-/** 微信号: at least one char. QQ: a 5–12 digit number or an email. Apple ID: an email, or a phone number with >= 5 digits. */
+/** 微信号: at least one char. QQ: a 5–12 digit number or an email. Facebook: a username / ID / phone, or a valid email. Apple ID: an email, or a phone number with >= 5 digits. */
 fun validLogin(provider: String?, value: String): Boolean {
   val v = value.trim()
   if (v.isEmpty()) return false
@@ -258,6 +279,7 @@ fun validLogin(provider: String?, value: String): Boolean {
     val d = v.filter { it != ' ' }
     return (d.length in 5..12 && d.all { it.isDigit() }) || Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)
   }
+  if (provider == "facebook") return !v.contains('@') || Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)
   if (provider != "apple") return true
   if (Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)) return true
   return !v.contains('@') && v.count { it.isDigit() } >= 5 && v.all { it.isDigit() || it in " +-()" }
