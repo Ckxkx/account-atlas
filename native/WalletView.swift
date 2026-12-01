@@ -215,7 +215,7 @@ struct AppGrid: View {
     }
     .animation(Motion.smooth, value: ghost)
   }
-  var grid: some View {
+  @ViewBuilder var grid: some View {
     let i = store.active
     let list = i.map { store.accounts(of: $0.id) } ?? store.index.byName
     // at most two rows of 4: past 8, seven Apps and a 「+N 全部」 tile
