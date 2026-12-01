@@ -228,9 +228,19 @@ fun AddCard(kind: String, modifier: Modifier = Modifier) {
   }
 }
 
-/** Icons of what the front card unlocks. */
+/** Icons of what the front card unlocks. On the dashed 「添加…」 card (with cards of this kind before it) there is no
+ *  card to show Apps for: a quiet line instead of jumping to every App. The empty wallet keeps the full grid. */
 @Composable
 fun AppGrid(modifier: Modifier) {
+  val ghost = Store.activeID == "add" && Store.deck.isNotEmpty()
+  AnimatedContent(ghost, modifier, transitionSpec = { fadeIn(calm()) togetherWith fadeOut(calm()) }, label = "ghost") { g ->
+    if (g) T("添加后，它注册过的网站会出现在这里", 14f, color = pal.secondary, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+    else GridBody(Modifier)
+  }
+}
+
+@Composable
+private fun GridBody(modifier: Modifier) {
   val i = Store.active
   val list = i?.let { Store.accountsOf(it.id) } ?: Store.data.accounts.sortedWith(compareBy(nameOrder) { it.name })
   val more = if (list.size > 11) list.size - 11 else 0

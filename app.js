@@ -676,6 +676,14 @@
   function renderGrid() {
     const i = cur();
     const g = $('#grid');
+    // on the dashed 「添加…」 card (with cards of this kind before it) there is no card to show Apps for: a quiet
+    // line instead of jumping to every App. The empty wallet (only the start card) keeps the full grid.
+    const ghost = !i && deck().length > 0, blk = g.closest('.block');
+    if (ghost !== blk.classList.contains('ghost')) {
+      blk.classList.toggle('ghost', ghost);
+      if (ui.tab === 'home' && !calm()) (ghost ? [$('#gridHint')] : [$('.block-head', blk), $('.panel', blk)]).forEach(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' }));
+    }
+    if (ghost) { g.innerHTML = ''; return; }
     $('#gridTitle').textContent = i ? `${ttl(i)}` : '全部网站与 App';
     $('#gridSub').textContent = i ? `${i.type === 'login' ? '用它登录的' : '用它注册或绑定的'} ${accountsOf(i.id).length} 个网站与 App` : '';
     const list = i ? accountsOf(i.id) : state.accounts.slice().sort((a, b) => zh(a.name, b.name));

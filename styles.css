@@ -340,6 +340,10 @@ main{padding-bottom:calc(140px + env(safe-area-inset-bottom))}
 .app span{font-size:11.5px;color:rgba(255,255,255,.78)}
 .app .icon.more{font-size:15px;font-weight:600;color:#fff}
 .grid-empty{padding:6px 8px}
+/* the dashed 「添加…」 card is in front: a quiet line in place of the grid */
+.grid-hint{display:none;color:var(--secondary);font-size:15px;margin:0 4px}
+.block.ghost .block-head,.block.ghost .panel{display:none}
+.block.ghost .grid-hint{display:block}
 .timeline{gap:22px}
 .day{grid-template-columns:40px 1fr;gap:12px}
 .day-items{gap:10px}
