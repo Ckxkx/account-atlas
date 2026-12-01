@@ -7,6 +7,9 @@
   // (the CSS @media rule can't reach WAAPI animations). onfinish/finished still fire.
   const RM = matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => RM.matches;
+  // the wallet grid's column count (styles.css: 4, 6 from 560px), so its two-row cap follows it
+  const WIDE = matchMedia('(min-width:560px)');
+  WIDE.addEventListener?.('change', () => renderGrid());
   const _animate = Element.prototype.animate;
   Element.prototype.animate = function (k, o) {
     if (RM.matches && !(o && o.timeline)) o = typeof o === 'number' ? 0 : { ...o, duration: 0, delay: 0, endDelay: 0 };
@@ -690,10 +693,12 @@
     // FLIP: remember where each icon was
     const before = {}, live = ui.tab === 'home';
     if (live) $$('.app[data-account]', g).forEach(el => before[el.dataset.account] = el.getBoundingClientRect());
-    const more = list.length > 11 ? list.length - 11 : 0;
-    const shown = more ? list.slice(0, 11) : list;
+    // at most two rows (4 columns, 6 on wide screens): past that, one row-slot less plus a 「+N 全部」 tile
+    const cap = 2 * (WIDE.matches ? 6 : 4);
+    const more = list.length > cap ? list.length - (cap - 1) : 0;
+    const shown = more ? list.slice(0, cap - 1) : list;
     g.innerHTML = shown.map(a => `<button class="app" data-account="${a.id}">${favIcon(a)}<span>${esc(a.handle ? hd(a.handle) : a.name)}</span></button>`).join('') +
-      (more ? `<button class="app add" data-identity="${i ? i.id : ''}"><span class="icon more">+${more}</span><span>全部</span></button>` : i ? `<button class="app add" data-new="account" data-preset="${i.id}"><span class="icon">${ICON.plus}</span><span>添加</span></button>` : '') +
+      (more ? `<button class="app add" data-identity="${i ? i.id : ''}"><span class="icon more">+${more}</span><span>全部</span></button>` : i && list.length < cap ? `<button class="app add" data-new="account" data-preset="${i.id}"><span class="icon">${ICON.plus}</span><span>添加</span></button>` : '') +
       (!list.length && !i ? '<div class="grid-empty">还没有网站，从右上角的 + 开始。</div>' : '');
     if (!live) return;
     let k = 0;

@@ -243,8 +243,9 @@ fun AppGrid(modifier: Modifier) {
 private fun GridBody(modifier: Modifier) {
   val i = Store.active
   val list = i?.let { Store.accountsOf(it.id) } ?: Store.data.accounts.sortedWith(compareBy(nameOrder) { it.name })
-  val more = if (list.size > 11) list.size - 11 else 0
-  val shown = if (more > 0) list.take(11) else list
+  // at most two rows of 4: past 8, seven Apps and a 「+N 全部」 tile
+  val more = if (list.size > 8) list.size - 7 else 0
+  val shown = if (more > 0) list.take(7) else list
   val tint = hex(i?.color ?: "#0a84ff")
   Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -263,7 +264,7 @@ private fun GridBody(modifier: Modifier) {
           AppIcon(a, 58.dp, Modifier.shadow(8.dp, squircle(58.dp), ambientColor = brandColor(a.name, a.domain), spotColor = brandColor(a.name, a.domain)))
           T(a.handle?.let { Store.handleText(it) } ?: a.name, 12f, lines = 1, modifier = Modifier.padding(top = 6.dp))
         }
-      } } + (if (i != null) listOf(@Composable {
+      } } + (if (i != null && (more > 0 || list.size < 8)) listOf(@Composable {   // a full second row has no room for 添加 (the header has one)
         Column(Modifier.press(0.9f) { if (more > 0) Store.push(Route.IdentityR(i.id)) else Store.push(Route.Picker(i.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
           Box(Modifier.size(58.dp).glass(squircle(58.dp)), contentAlignment = Alignment.Center) {
             if (more > 0) T("+$more", 18f, FontWeight.Bold) else Icon(Icons.Filled.Add, null, tint = pal.primary)
