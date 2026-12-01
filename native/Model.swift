@@ -346,6 +346,11 @@ struct Account: Codable, Identifiable, Hashable {
   var icon: String? = nil
   /// 2.5: part of the sample data. Written only when true.
   var demo: Bool? = nil
+  /// 密码存在哪: id of the password manager that holds this account's password (PwManagers, or "other").
+  /// Never the password itself — the app stores none. Written only when set.
+  var pwAt: String? = nil
+  /// 密码存在哪 › 其他: the user's own name for it. Written only when set.
+  var pwAtName: String? = nil
   /// fields from newer clients, written back untouched
   var extra: [String: JSONValue] = [:]
 
@@ -368,9 +373,13 @@ struct Account: Codable, Identifiable, Hashable {
     let ic = try? c.decode(String.self, forKey: .icon)
     icon = (ic?.isEmpty ?? true) ? nil : ic
     demo = (try? c.decode(Bool.self, forKey: .demo)) == true ? true : nil
+    let pa = (try? c.decode(String.self, forKey: .pwAt))?.trimmingCharacters(in: .whitespaces)
+    pwAt = (pa?.isEmpty ?? true) ? nil : pa
+    let pn = try? c.decode(String.self, forKey: .pwAtName)
+    pwAtName = pwAt == nil || (pn?.trimmingCharacters(in: .whitespaces).isEmpty ?? true) ? nil : pn
     extra = unknownFields(d, known: Set(CodingKeys.allCases.map(\.rawValue)))
   }
-  enum CodingKeys: String, CodingKey, CaseIterable { case id, name, domain, category, identityIds, notes, handle, createdAt, updatedAt, icon, demo }
+  enum CodingKeys: String, CodingKey, CaseIterable { case id, name, domain, category, identityIds, notes, handle, createdAt, updatedAt, icon, demo, pwAt, pwAtName }
   // written by hand so an empty icon is never written (old clients just see the key missing)
   func encode(to e: Encoder) throws {
     if !extra.isEmpty {
@@ -390,7 +399,47 @@ struct Account: Codable, Identifiable, Hashable {
     try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
     if let icon, !icon.isEmpty { try c.encode(icon, forKey: .icon) }
     if demo == true { try c.encode(true, forKey: .demo) }
+    if let pwAt, !pwAt.isEmpty {
+      try c.encode(pwAt, forKey: .pwAt)
+      if let pwAtName, !pwAtName.isEmpty { try c.encode(pwAtName, forKey: .pwAtName) }
+    }
   }
+  /// what to show for 密码存在哪 (nil = 未设置). An id this build doesn't know shows its name or the id.
+  var pwAtLabel: String? {
+    guard let id = pwAt, !id.isEmpty else { return nil }
+    let n = pwAtName?.trimmingCharacters(in: .whitespaces) ?? ""
+    if id == PwManager.other { return n.isEmpty ? "其他" : n }
+    return PwManager.all.first { $0.id == id }?.name ?? (n.isEmpty ? id : n)
+  }
+}
+
+// MARK: 密码存在哪 — which password manager holds an account's password (ids shared with Model.kt PW_MANAGERS)
+
+struct PwManager: Identifiable, Hashable {
+  let id: String
+  let name: String
+  /// its name in 「没装 XX」
+  let app: String
+  /// URL schemes that open it, tried in order (empty = nothing to open from here). Each one is checked
+  /// against the app itself: bitwarden / onepassword from the apps' registered schemes, keepassium
+  /// (and keepassium.pro) from KeePassium's project, strongbox from Strongbox's AppDelegate.
+  let schemes: [String]
+  /// what to show instead of 打开 when there is no public way to open it
+  let hint: String?
+  init(_ id: String, _ name: String, app: String? = nil, schemes: [String] = [], hint: String? = nil) {
+    self.id = id; self.name = name; self.app = app ?? name; self.schemes = schemes; self.hint = hint
+  }
+  static let other = "other"
+  static let all: [PwManager] = [
+    // Apple has no public URL to open the 密码 App (only private Settings URLs, which App Review rejects)
+    PwManager("apple", "「密码」App / iCloud 钥匙串", hint: "在主屏幕打开「密码」App（iOS 17 及更早：设置 › 密码）"),
+    // no iOS app: the web page
+    PwManager("google", "Google 密码管理器", schemes: ["https://passwords.google.com"]),
+    PwManager("bitwarden", "Bitwarden", schemes: ["bitwarden://"]),
+    PwManager("1password", "1Password", schemes: ["onepassword://"]),
+    PwManager("keepass", "KeePass（KeePassium / Strongbox）", app: "KeePassium / Strongbox", schemes: ["keepassium://", "keepassium.pro://", "strongbox://"]),
+    PwManager("browser", "浏览器"),
+  ]
 }
 
 struct AtlasData: Codable {

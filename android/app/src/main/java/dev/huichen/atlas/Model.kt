@@ -8,10 +8,13 @@ import kotlinx.serialization.encoding.Decoder
 import kotlinx.serialization.encoding.Encoder
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonDecoder
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonEncoder
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.JsonUnquotedLiteral
 import kotlinx.serialization.json.double
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlin.math.roundToLong
 
@@ -318,12 +321,61 @@ data class Account(
   val icon: String? = null,
   /** 2.5: part of the sample data. Written only when true. */
   val demo: Boolean? = null,
+  /** 密码存在哪: id of the password manager that holds this account's password (PW_MANAGERS, or "other").
+   *  Never the password itself — the app stores none. Written only when set. */
+  val pwAt: String? = null,
+  /** 密码存在哪 › 其他: the user's own name for it. Written only when set. */
+  val pwAtName: String? = null,
+  /** fields from newer clients, written back untouched (AccountSerializer) */
+  @kotlinx.serialization.Transient val extra: Map<String, JsonElement> = emptyMap(),
 )
+
+/** Account with unknown keys kept: a newer client's fields come back in [Account.extra] and are written out
+ *  again, so this build never drops them when it rewrites an account (like Model.swift's extra). */
+object AccountSerializer : KSerializer<Account> {
+  private val base = Account.serializer()
+  override val descriptor = base.descriptor
+  private val known = (0 until base.descriptor.elementsCount).map { base.descriptor.getElementName(it) }.toSet()
+  override fun deserialize(decoder: Decoder): Account {
+    val d = decoder as? JsonDecoder ?: return base.deserialize(decoder)
+    val o = d.decodeJsonElement().jsonObject
+    val a = d.json.decodeFromJsonElement(base, o)
+    val x = o.filterKeys { it !in known }
+    return if (x.isEmpty()) a else a.copy(extra = x)
+  }
+  override fun serialize(encoder: Encoder, value: Account) {
+    val e = encoder as? JsonEncoder ?: return base.serialize(encoder, value)
+    val o = e.json.encodeToJsonElement(base, value).jsonObject
+    if (value.extra.isEmpty()) { e.encodeJsonElement(o); return }
+    e.encodeJsonElement(JsonObject(value.extra.filterKeys { it !in known && it !in o } + o))
+  }
+}
+
+// MARK: 密码存在哪 — which password manager holds an account's password (mirrors Model.swift PwManagers)
+
+/** A password manager the user can pick. [app]: its name in 「没装 XX」. [pkgs]: Android packages that open it, in order
+ *  (empty = nothing to open from here). */
+data class PwManager(val id: String, val name: String, val pkgs: List<String> = emptyList(), val app: String = name)
+const val PW_OTHER = "other"
+val PW_MANAGERS = listOf(
+  PwManager("apple", "「密码」App / iCloud 钥匙串"),
+  PwManager("google", "Google 密码管理器", listOf("com.google.android.gms")),
+  PwManager("bitwarden", "Bitwarden", listOf("com.x8bit.bitwarden")),
+  PwManager("1password", "1Password", listOf("com.onepassword.android")),
+  PwManager("keepass", "KeePass（KeePassDX）", listOf("com.kunzisoft.keepass.free", "com.kunzisoft.keepass.libre"), "KeePassDX"),
+  PwManager("browser", "浏览器"),
+)
+/** what to show for an account's 密码存在哪 (null = 未设置). An id this build doesn't know shows its name or the id. */
+fun pwAtLabel(a: Account): String? {
+  val id = a.pwAt?.takeIf { it.isNotBlank() } ?: return null
+  if (id == PW_OTHER) return a.pwAtName?.trim()?.takeIf { it.isNotEmpty() } ?: "其他"
+  return PW_MANAGERS.firstOrNull { it.id == id }?.name ?: a.pwAtName?.trim()?.takeIf { it.isNotEmpty() } ?: id
+}
 
 @Serializable
 data class AtlasData(
   val identities: List<Identity> = emptyList(),
-  val accounts: List<Account> = emptyList(),
+  val accounts: List<@Serializable(with = AccountSerializer::class) Account> = emptyList(),
   val deleted: Map<String, @Serializable(with = MsSerializer::class) Double> = emptyMap(),
   val demo: Boolean? = null,
   /** the user's categories in order; null = DEFAULT_CATS. One value with one stamp: sync takes the side
@@ -347,7 +399,7 @@ private fun decodeLossy(text: String): AtlasData = runCatching { JSON.decodeFrom
     (o[key] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { el -> runCatching { JSON.decodeFromJsonElement(ser, el) }.getOrNull() } ?: emptyList()
   AtlasData(
     identities = list("identities", Identity.serializer()),
-    accounts = list("accounts", Account.serializer()),
+    accounts = list("accounts", AccountSerializer),
     deleted = runCatching { JSON.decodeFromJsonElement(AtlasData.serializer(), kotlinx.serialization.json.JsonObject(mapOf("deleted" to (o["deleted"] ?: kotlinx.serialization.json.JsonObject(emptyMap()))))).deleted }.getOrDefault(emptyMap()),
     demo = (o["demo"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull(),
     categories = (o["categories"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
@@ -373,6 +425,8 @@ fun decodeAtlas(text: String): AtlasData {
     if (x.demo == false) x = x.copy(demo = null)
     if (x.handle != null && x.handle!!.isEmpty()) x = x.copy(handle = null)
     if (x.icon != null && x.icon!!.isBlank()) x = x.copy(icon = null)
+    if (x.pwAt != null && x.pwAt!!.isBlank()) x = x.copy(pwAt = null, pwAtName = null)
+    if (x.pwAtName != null && x.pwAtName!!.isBlank()) x = x.copy(pwAtName = null)
     x
   })
 }

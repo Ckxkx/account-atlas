@@ -151,6 +151,7 @@ struct AccountDetail: View {
   @State private var askDelete = false
   @State private var chooser = false
   @State private var copied = 0
+  @State private var notInstalled: String? = nil   // 密码存在哪 › 打开: 「没装 XX」
 
   var body: some View {
     if let a = store.account(id) {
@@ -203,6 +204,7 @@ struct AccountDetail: View {
                 }.buttonStyle(PressStyle(scale: 0.98)).foregroundStyle(.primary)
               }
             }.padding(.horizontal, 20)
+            if let label = a.pwAtLabel { pwAtRow(a, label) }
             if !a.notes.isEmpty {
               Text("备注").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 26).padding(.bottom, 8)
@@ -222,10 +224,42 @@ struct AccountDetail: View {
           }
           Button("取消", role: .cancel) {}
         } message: { Text("只显示打码后的账号，复制的是完整内容，60 秒后自动清除。") }
+        .alert(notInstalled.map { "没装 " + $0 } ?? "", isPresented: Binding(get: { notInstalled != nil }, set: { if !$0 { notInstalled = nil } })) {
+          Button("好", role: .cancel) {}
+        }
         .confirmationDialog("删除 \(a.name)？", isPresented: $askDelete, titleVisibility: .visible) {
           Button("删除", role: .destructive) { store.mutate("已删除") { s in s.accounts.removeAll { $0.id == a.id } }; dismiss() }
         } message: { Text("只删除这条记录，不影响你在那个网站上的账号。") }
       }
+    }
+  }
+  /// 密码存在哪: which password manager holds it (never the password); 打开 launches that app
+  @ViewBuilder func pwAtRow(_ a: Account, _ label: String) -> some View {
+    let m = PwManager.all.first { $0.id == a.pwAt }
+    Text("密码存在哪").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+      .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 26).padding(.bottom, 8)
+    HStack(spacing: 12) {
+      VStack(alignment: .leading, spacing: 2) {
+        Text(label).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+        if let h = m?.hint { Text(h).font(.system(size: 13)).foregroundStyle(.secondary) }
+      }
+      Spacer(minLength: 0)
+      if let m, !m.schemes.isEmpty {
+        Button { openManager(m) } label: {
+          Text("打开").font(.system(size: 15, weight: .semibold)).foregroundStyle(Color.accentColor)
+            .padding(.horizontal, 14).padding(.vertical, 6).liquidPanel(Capsule())
+        }.buttonStyle(PressStyle(scale: 0.94)).accessibilityLabel("打开 " + m.app)
+      }
+    }
+    .padding(.horizontal, 14).padding(.vertical, 12).frame(maxWidth: .infinity, alignment: .leading)
+    .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
+  }
+  /// tries each scheme in turn; open() answers false when no app takes it (no canOpenURL, so no
+  /// LSApplicationQueriesSchemes needed)
+  func openManager(_ m: PwManager) {
+    Task { @MainActor in
+      for s in m.schemes { if let u = URL(string: s), await UIApplication.shared.open(u) { return } }
+      notInstalled = m.app
     }
   }
   func tag(_ s: String) -> some View {
