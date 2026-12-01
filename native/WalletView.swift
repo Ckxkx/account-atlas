@@ -201,6 +201,21 @@ struct AddCard: View {
 struct AppGrid: View {
   @Environment(Store.self) var store
   var body: some View {
+    // on the dashed 「添加…」 card (with cards of this kind before it) there is no card to show Apps for: a quiet
+    // line instead of jumping to every App. The empty wallet (only the start card) keeps the full grid.
+    let ghost = store.activeID == "add" && !store.deck.isEmpty
+    ZStack(alignment: .topLeading) {
+      if ghost {
+        Text("添加后，它注册过的网站会出现在这里").font(.system(size: 14)).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+          .transition(.opacity)
+      } else {
+        grid.transition(.opacity)
+      }
+    }
+    .animation(Motion.smooth, value: ghost)
+  }
+  var grid: some View {
     let i = store.active
     let list = i.map { store.accounts(of: $0.id) } ?? store.index.byName
     let more = list.count > 11 ? list.count - 11 : 0

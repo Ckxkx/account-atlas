@@ -79,4 +79,20 @@ class MapModelTest {
     assertEquals(emptyList<String>(), d.accounts.first { it.id == "a2" }.identityIds)
     assertFalse(m.inNode(d.accounts.first { it.id == "a2" }, "w1"))   // a stale node id matches nothing
   }
+
+  @Test fun focusingAnApp() {
+    val m = MapModel(data)
+    val f = MapModel.APP + "a3"
+    assertEquals(f, m.resolve(f))                                // an App focus is kept while the App is there
+    assertEquals("a3", m.focusedApp(f)?.id)
+    assertNull(m.focusedApp("e1"))                               // an identity focus is not an App
+    // the cards it is threaded to, through the duplicate e2 -> node e1
+    assertEquals(listOf("e1"), m.ids.filter { m.inNode(m.focusedApp(f)!!, it.id) }.map { it.id })
+    assertEquals(setOf("e1", "p1"), m.ids.filter { m.inNode(m.focusedApp(MapModel.APP + "a1")!!, it.id) }.map { it.id }.toSet())
+    // deleting the focused App drops the focus: nothing stays dimmed
+    val gone = MapModel(data.withoutAccount("a3"))
+    assertNull(gone.resolve(f))
+    assertNull(gone.focusedApp(f))
+    assertNull(m.resolve(MapModel.APP + "nope"))
+  }
 }

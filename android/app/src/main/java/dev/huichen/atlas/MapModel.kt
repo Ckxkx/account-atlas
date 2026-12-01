@@ -14,6 +14,11 @@ fun AtlasData.withoutIdentity(id: String): AtlasData = copy(
 fun AtlasData.withoutAccount(id: String): AtlasData = copy(accounts = accounts.filter { it.id != id })
 
 class MapModel(data: AtlasData) {
+  companion object {
+    /** the one focus is a node id, or an App as APP + its id */
+    const val APP = "a:"
+  }
+
   /** one node per distinct email / phone (and 微信 / QQ), in groups: 邮箱, 手机号, then the rest */
   val ids: List<Identity>
   /** node id -> the identity ids it stands for (duplicates that weren't merged share one node) */
@@ -40,10 +45,15 @@ class MapModel(data: AtlasData) {
 
   fun inNode(a: Account, node: String): Boolean { val g = members[node] ?: return false; return a.identityIds.any { it in g } }
 
+  /** the App a focus is on, when the focus is an App ("a:<id>") rather than an identity node */
+  fun focusedApp(focus: String?): Account? = focus?.takeIf { it.startsWith(APP) }?.let { f -> apps.firstOrNull { APP + it.id == f } }
+
   /** the focused node after a change: kept while it is a node; an identity that now sits inside another node
-   *  (a duplicate) moves to that node; anything deleted means no focus (never a focus on something that is gone) */
+   *  (a duplicate) moves to that node; anything deleted means no focus (never a focus on something that is gone).
+   *  An App focus ("a:<id>") stays while its App does. */
   fun resolve(focus: String?): String? {
     if (focus == null || focus in members) return focus
+    if (focus.startsWith(APP)) return focus.takeIf { focusedApp(it) != null }
     return members.entries.firstOrNull { focus in it.value }?.key
   }
 }
