@@ -484,7 +484,7 @@ object Store {
       put("version", kotlinx.serialization.json.JsonPrimitive(1))
       put("exportedAt", kotlinx.serialization.json.JsonPrimitive(Instant.now().toString()))
       put("identities", JSON.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(Identity.serializer()), data.identities))
-      put("accounts", JSON.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(Account.serializer()), data.accounts))
+      put("accounts", JSON.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(AccountSerializer), data.accounts))
       data.categories?.let { c -> put("categories", kotlinx.serialization.json.JsonArray(c.map { kotlinx.serialization.json.JsonPrimitive(it) })) }
     }
     return kotlinx.serialization.json.Json { prettyPrint = true }.encodeToString(kotlinx.serialization.json.JsonObject.serializer(), o)

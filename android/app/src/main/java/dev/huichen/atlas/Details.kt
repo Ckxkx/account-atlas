@@ -207,6 +207,20 @@ fun AccountDetail(id: String) {
         }
       }
     }
+    pwAtLabel(a)?.let { label ->
+      // 密码存在哪: which password manager holds it (never the password); 打开 launches that app
+      val m = PW_MANAGERS.firstOrNull { it.id == a.pwAt }
+      SectionLabel("密码存在哪")
+      Row(Modifier.padding(horizontal = 20.dp).fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+          T(label, 16f, FontWeight.SemiBold, lines = 1)
+          if (m?.id == "apple") T("在 iPhone / iPad / Mac 的「密码」App 里查看", 13f, color = pal.secondary)
+        }
+        if (m != null && m.pkgs.isNotEmpty())
+          T("打开", 15f, FontWeight.SemiBold, pal.accent, Modifier.clip(CircleShape).press(0.94f) { openPwManager(ctx, m) }.background(pal.glass).padding(horizontal = 14.dp, vertical = 6.dp))
+      }
+    }
     if (a.notes.isNotEmpty()) {
       SectionLabel("备注")
       T(a.notes, 16f, modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(14.dp))
@@ -234,6 +248,19 @@ fun AccountDetail(id: String) {
     Store.mutate("已删除") { s -> s.withoutAccount(a.id) }
     Store.dropRoutes(a.id)
   }
+}
+
+/** 密码存在哪 › 打开: the manager's own app by package. Google 密码管理器 is a page of Google Play 服务; when it
+ *  can't be opened there, passwords.google.com. Not installed: 「没装 XX」, never a crash. */
+fun openPwManager(ctx: Context, m: PwManager) {
+  if (m.id == "google") {
+    val gpm = Intent().setClassName("com.google.android.gms", "com.google.android.gms.credential.manager.PasswordManagerActivity")
+    if (runCatching { ctx.startActivity(gpm) }.isSuccess) return
+    runCatching { ctx.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://passwords.google.com"))) }.onFailure { Store.show("打不开 " + m.app) }
+    return
+  }
+  val i = m.pkgs.firstNotNullOfOrNull { ctx.packageManager.getLaunchIntentForPackage(it) }
+  if (i == null || runCatching { ctx.startActivity(i) }.isFailure) Store.show("没装 " + m.app)
 }
 
 /** A tappable row with a small card that opens that identity. */

@@ -506,6 +506,9 @@ fun AccountForm(existing: Account) {
   var ids by remember { mutableStateOf(existing.identityIds) }
   var icon by remember { mutableStateOf(existing.icon) }
   var catMenu by remember { mutableStateOf(false) }
+  var pwAt by remember { mutableStateOf(existing.pwAt) }
+  var pwAtName by remember { mutableStateOf(existing.pwAtName ?: "") }
+  var pwMenu by remember { mutableStateOf(false) }
   var iconMenu by remember { mutableStateOf(false) }
   var storeSearch by remember { mutableStateOf(false) }   // 更换图标 › 从 App Store 搜索
   // suggestions show only while the user is typing a name
@@ -560,7 +563,9 @@ fun AccountForm(existing: Account) {
     SheetBar("取消", "编辑", "保存", name.isNotBlank() && pending == null) {
       Store.mutate("已保存") { s -> s.copy(accounts = s.accounts.map {
         if (it.id == existing.id) it.copy(name = name.trim(), domain = cleanDomain(domain), category = category, notes = notes.trim(), handle = handle.trim().ifEmpty { null }, identityIds = ids,
-          icon = icon?.ifBlank { null }) else it
+          icon = icon?.ifBlank { null }, pwAt = pwAt,
+          // a name only for 其他 (and an id this build doesn't know, whose name it keeps)
+          pwAtName = if (pwAt != null && PW_MANAGERS.none { m -> m.id == pwAt }) pwAtName.trim().ifEmpty { null } else null) else it
       }) }
       Store.pop()
     }
@@ -618,6 +623,24 @@ fun AccountForm(existing: Account) {
         }
       }
       FormGroup("怎么登录 / 用哪个身份", "可以多选：比如用邮箱注册、再绑了手机号，或者用微信、QQ 登录。") { IdentityToggles(ids) { ids = it } }
+      // 密码存在哪: only which password manager holds it — the app never records the password
+      FormGroup("密码存在哪", "只记密码存在哪个密码管理器里，不记录密码本身。") {
+        Box {
+          Row(Modifier.fillMaxWidth().press(1f) { pwMenu = true }.padding(horizontal = 16.dp, vertical = 12.dp)) {
+            T("密码管理器", 17f, modifier = Modifier.weight(1f))
+            T(when (pwAt) { null -> "未设置"; PW_OTHER -> "其他"; else -> PW_MANAGERS.firstOrNull { it.id == pwAt }?.name ?: pwAtName.ifBlank { pwAt!! } }, 17f, color = pal.secondary, lines = 1)
+          }
+          DropdownMenu(pwMenu, { pwMenu = false }) {
+            DropdownMenuItem({ Text("未设置") }, { pwAt = null; pwMenu = false })
+            PW_MANAGERS.forEach { m -> DropdownMenuItem({ Text(m.name) }, { pwAt = m.id; pwMenu = false }) }
+            DropdownMenuItem({ Text("其他（自定义名称）") }, { pwAt = PW_OTHER; pwMenu = false })
+          }
+        }
+        if (pwAt == PW_OTHER) {
+          Divider()
+          Field(pwAtName, { pwAtName = it }, "名称，例如 Enpass、LastPass")
+        }
+      }
       FormGroup("备注") { Field(notes, { notes = it }, "两步验证、找回方式…", lines = 4) }
     }
   }
