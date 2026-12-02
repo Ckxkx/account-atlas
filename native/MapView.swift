@@ -4,6 +4,7 @@ import UIKit
 // identities on the left, apps on the right, joined by threads in the identity's colour
 struct MapView: View {
   @Environment(Store.self) var store
+  /// the one focused node: an identity node id, or an App as "a:<id>"
   @State private var focus: String? = nil
   @Environment(\.selectedTab) private var tab
   @State private var drawn = false   // threads drawn in, nodes settled
@@ -40,10 +41,8 @@ struct MapView: View {
       .sensoryFeedback(.selection, trigger: focus)
     }
     // a delete (from this map's detail sheet or anywhere else): drop a focus whose node is gone
-    .onChange(of: store.data.identities.map(\.id)) { _, _ in
-      let f = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap).resolve(focus)
-      if f != focus { focus = f }
-    }
+    .onChange(of: store.data.identities.map(\.id)) { _, _ in dropGone() }
+    .onChange(of: store.data.accounts.map(\.id)) { _, _ in dropGone() }
     .onAppear { visible = tab == 2; if tab == 2 && !drawn { play() } }
     .onChange(of: store.demoFocus) { _, f in
       withAnimation(Motion.smooth) { focus = f == "none" ? nil : f }
@@ -58,11 +57,27 @@ struct MapView: View {
     }
   }
 
+  func dropGone() {
+    let f = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap).resolve(focus)
+    if f != focus { focus = f }
+  }
+
   func content(_ m: MapLayout, width: CGFloat) -> some View {
     let L = min(160, width * 0.42), rx = width - 16 - (width * 0.4)
     // the focus as it applies to the map now: never a node that was deleted (that used to leave every node dimmed)
     let cur = m.resolve(focus)
-    let linked: Set<String> = cur.map { f in let g = Set(m.members[f] ?? [f]); return Set(m.apps.filter { $0.identityIds.contains(where: { g.contains($0) }) }.map(\.id)) } ?? Set(m.apps.map(\.id))
+    // an App focus keeps the cards it is threaded to at full opacity; an identity focus keeps its Apps
+    let app = cur.flatMap { $0.hasPrefix("a:") ? String($0.dropFirst(2)) : nil }
+    var linked = Set(m.apps.map(\.id)), lit = Set<String>()
+    if let app {
+      linked = [app]
+      if let a = m.apps.first(where: { $0.id == app }) {
+        lit = Set(m.ids.filter { i in (m.members[i.id] ?? [i.id]).contains(where: { a.identityIds.contains($0) }) }.map(\.id))
+      }
+    } else if let f = cur {
+      let g = Set(m.members[f] ?? [f])
+      linked = Set(m.apps.filter { $0.identityIds.contains(where: { g.contains($0) }) }.map(\.id))
+    }
     var threads: [ThreadSpec] = []
     for k in m.ids.indices {
       let i = m.ids[k]
@@ -70,7 +85,7 @@ struct MapView: View {
       let g = Set(m.members[i.id] ?? [i.id])
       // only App ↔ identity threads: a 微信 / QQ binding is a tag on its node, not a line
       for j in m.apps.indices where m.apps[j].identityIds.contains(where: { g.contains($0) }) {
-        threads.append(ThreadSpec(id: i.id + ">" + m.apps[j].id, owner: i.id, color: i.color,
+        threads.append(ThreadSpec(id: i.id + ">" + m.apps[j].id, owner: i.id, app: m.apps[j].id, color: i.color,
                                   from: CGPoint(x: 16 + L, y: y0), to: CGPoint(x: rx, y: m.appY[j] + appH / 2),
                                   delay: 0.18 + Double(k) * 0.07 + Double(j) * 0.012))
       }
@@ -100,14 +115,19 @@ struct MapView: View {
           }
         } label: { mini(i, members: m.members[i.id] ?? [i.id], width: L) }
           .buttonStyle(PressStyle())
-          .opacity(drawn ? (cur == nil || cur == i.id ? 1 : 0.4) : 0)
+          .opacity(drawn ? (cur == nil || cur == i.id || lit.contains(i.id) ? 1 : 0.4) : 0)
           .scaleEffect(cur == i.id ? 1.04 : drawn ? 1 : 0.92)
           .offset(x: drawn ? 16 : -10, y: m.idY[k])
           .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? Double(k) * 0.05 : 0), value: drawn)
       }
       ForEach(Array(m.apps.enumerated()), id: \.element.id) { e in
         let j = e.offset, a = e.element
-        Button { store.route = .account(a.id) } label: {
+        // like a card: the first tap focuses the App, a second tap on the focused one opens it
+        Button {
+          withAnimation(Motion.smooth) {
+            if cur == "a:" + a.id { store.route = .account(a.id) } else { focus = "a:" + a.id }
+          }
+        } label: {
           HStack(spacing: 8) {
             AppIcon(name: a.name, domain: a.domain, icon: a.icon, size: 30)
             Text(a.handle.map { store.handleText($0) } ?? a.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
@@ -119,6 +139,7 @@ struct MapView: View {
         .buttonStyle(PressStyle())
         .foregroundStyle(.primary)
         .opacity(drawn ? (linked.contains(a.id) ? 1 : 0.3) : 0)
+        .scaleEffect(cur == "a:" + a.id ? 1.04 : 1)
         .offset(x: drawn ? rx : rx + 18, y: m.appY[j])
         .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? 0.1 + Double(j) * 0.02 : 0), value: drawn)
       }
@@ -192,9 +213,10 @@ struct MapLayout {
     height = max((iy.last ?? 22) + cardH, (ay.last ?? 22) + appH) + 10
   }
   /// the focused node after a change: kept while it is a node; an identity that now sits inside another node
-  /// (a duplicate) moves to that node; anything deleted means no focus
+  /// (a duplicate) moves to that node; anything deleted means no focus. An App focus ("a:<id>") goes with its App.
   func resolve(_ focus: String?) -> String? {
     guard let f = focus else { return nil }
+    if f.hasPrefix("a:") { return apps.contains { "a:" + $0.id == f } ? f : nil }
     if members[f] != nil { return f }
     return ids.first { members[$0.id]?.contains(f) == true }?.id
   }
@@ -203,6 +225,7 @@ struct MapLayout {
 struct ThreadSpec: Equatable {
   let id: String
   let owner: String
+  let app: String
   let color: String
   let from: CGPoint
   let to: CGPoint
@@ -295,7 +318,8 @@ final class MapThreadsView: UIView {
       } else { CATransaction.setDisableActions(true) }
       for s in specs {
         guard let l = layers[s.id] else { continue }
-        let on = f == nil || f == s.owner
+        // an identity focus lights its own threads, an App focus ("a:<id>") the threads into that App
+        let on = f == nil || f == s.owner || f == "a:" + s.app
         l.opacity = on ? 0.75 : 0.08
         l.lineWidth = on && f != nil ? 2 : 1.3
       }

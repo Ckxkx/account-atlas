@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -133,6 +134,8 @@ fun SettingsMain(go: (String) -> Unit) {
   val ctx = LocalContext.current
   var askWipe by remember { mutableStateOf(false) }
   var themeMenu by remember { mutableStateOf(false) }
+  var iconMenu by remember { mutableStateOf(false) }
+  var appIcon by remember { mutableStateOf(AppIcon.current(ctx)) }
   val act = ctx.fragmentActivity()
   // 2.6: what 导出 writes (encrypted or plain) is made first, then the file picker saves exactly that
   var pendingExport by remember { mutableStateOf<String?>(null) }
@@ -188,6 +191,16 @@ fun SettingsMain(go: (String) -> Unit) {
           DropdownMenu(themeMenu, { themeMenu = false }, Modifier.align(Alignment.TopEnd)) {
             listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (k, n) ->
               DropdownMenuItem({ Text(n) }, { themeMenu = false; Store.putTheme(k) })
+            }
+          }
+        }
+        Divider()
+        // 2.7 可更换图标 (launcher may take a few seconds to redraw the home-screen icon)
+        Box {
+          SettingRow(Icons.Outlined.Apps, "App 图标", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "默认", 17f, color = pal.secondary) }) { iconMenu = true }
+          DropdownMenu(iconMenu, { iconMenu = false }, Modifier.align(Alignment.TopEnd)) {
+            AppIcon.options.forEach { (k, n) ->
+              DropdownMenuItem({ Text(n) }, { iconMenu = false; AppIcon.set(ctx, k); appIcon = AppIcon.current(ctx) })
             }
           }
         }
@@ -262,14 +275,15 @@ fun SettingsMain(go: (String) -> Unit) {
       }
       Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         T("账号星图", 15f, FontWeight.SemiBold)
-        T("不保存任何密码 · 数据只在本机和你自己的私有 Gist / WebDAV", 12f, color = pal.secondary, modifier = Modifier.padding(top = 6.dp), align = TextAlign.Center)
+        T("密码只存本机系统钥匙串，不同步不备份 · 数据只在本机和你自己的私有 Gist / WebDAV", 12f, color = pal.secondary, modifier = Modifier.padding(top = 6.dp), align = TextAlign.Center)
       }
     }
   }
   if (askWipe) Confirm("清空全部数据？",
-    if (Sync.on) "所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空。建议先导出备份。" else "所有邮箱、手机号和网站记录都会从这台设备上删除。建议先导出备份。",
+    if (Sync.on) "所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空；这台设备上保存的密码也会删除。建议先导出备份。" else "所有邮箱、手机号、网站记录和这台设备上保存的密码都会删除。建议先导出备份。",
     "清空全部数据", { askWipe = false }) {
     Store.saveRestorePoint("wipe")
+    PwVault.deleteAll()   // 本机保存的密码 too (they were never in the restore point)
     Store.mutate("已清空") { it.copy(identities = emptyList(), accounts = emptyList()) }
     Store.setKind(Store.kind); Store.pop()
   }

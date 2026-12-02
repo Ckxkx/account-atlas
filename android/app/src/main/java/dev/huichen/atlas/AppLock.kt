@@ -110,19 +110,25 @@ object AppLock {
   }
 
   /** shows the system prompt; onResult(true) only after a successful authentication */
-  fun authenticate(act: FragmentActivity, title: String, onResult: (Boolean) -> Unit) {
+  fun authenticate(act: FragmentActivity, title: String, onResult: (Boolean) -> Unit) =
+    authenticateWith(act, title, null, AUTHENTICATORS) { onResult(it != null) }
+
+  /** the same prompt, optionally bound to a Keystore operation (密码: [crypto] with a per-use key);
+   *  onResult gets the result only after a successful authentication, null otherwise */
+  fun authenticateWith(act: FragmentActivity, title: String, crypto: BiometricPrompt.CryptoObject?, authenticators: Int,
+                       onResult: (BiometricPrompt.AuthenticationResult?) -> Unit) {
     if (authing) return
     val info = runCatching {
       BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("验证指纹、面部或锁屏密码")
-        .setAllowedAuthenticators(AUTHENTICATORS).build()
-    }.getOrNull() ?: return onResult(false)
+        .setAllowedAuthenticators(authenticators).build()
+    }.getOrNull() ?: return onResult(null)
     val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
-      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { authing = false; onResult(true) }
-      override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { authing = false; onResult(false) }
+      override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { authing = false; onResult(result) }
+      override fun onAuthenticationError(errorCode: Int, errString: CharSequence) { authing = false; onResult(null) }
       // onAuthenticationFailed (one wrong finger): the prompt stays up and lets them try again
     })
     authing = true
-    runCatching { prompt.authenticate(info) }.onFailure { authing = false; onResult(false) }
+    runCatching { if (crypto != null) prompt.authenticate(info, crypto) else prompt.authenticate(info) }.onFailure { authing = false; onResult(null) }
   }
 
   /** for actions that always ask (导出备份). With no screen lock on the device there is nothing to ask. */

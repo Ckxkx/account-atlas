@@ -90,11 +90,14 @@ fun MapScreen() {
       val width = maxWidth.value
       val L = minOf(160f, width * 0.42f); val rx = width - 16f - width * 0.4f
       val t = clock.value
-      val linked = apps.filter { a -> f?.let { inNode(a, it) } ?: true }.map { it.id }.toSet()
+      // one focus: an identity node keeps its Apps lit; an App ("a:<id>") keeps the cards it is threaded to lit
+      val app = model.focusedApp(f)
+      val linked = if (app != null) setOf(app.id) else apps.filter { a -> f?.let { inNode(a, it) } ?: true }.map { it.id }.toSet()
+      val lit = app?.let { a -> ids.filter { inNode(a, it.id) }.map { it.id }.toSet() } ?: emptySet()
       val appIndex = apps.withIndex().associate { it.value.id to it.index }
 
       // threads
-      val focusAlpha = ids.associate { i -> i.id to key(i.id) { animateFloatAsState(if (f == null || f == i.id) 1f else 0.1f, calm(), label = "f").value } }
+      val focusAlpha = ids.associate { i -> i.id to key(i.id) { animateFloatAsState(if (f == null || f == i.id || i.id in lit) 1f else 0.1f, calm(), label = "f").value } }
       Canvas(Modifier.fillMaxSize()) {
         val pm = PathMeasure()
         ids.forEachIndexed { k, i ->
@@ -108,8 +111,10 @@ fun MapScreen() {
             val full = Path().thread(Offset((16 + L).dp.toPx(), y0), Offset(rx.dp.toPx(), (appY(j) + appH / 2).dp.toPx()))
             pm.setPath(full, false)
             val seg = Path(); pm.getSegment(0f, pm.length * p, seg, true)
-            val on = f == null || f == i.id
-            drawPath(seg, col.copy(alpha = 0.75f * (focusAlpha[i.id] ?: 1f)), style = Stroke((if (on && f != null) 2f else 1.3f).dp.toPx(), cap = StrokeCap.Round))
+            // an App focus lights only the threads into that App, not every thread of the cards it touches
+            val on = f == null || f == i.id || app?.id == a.id
+            val dimmed = if (app != null) (if (on) 1f else 0.1f) else focusAlpha[i.id] ?: 1f
+            drawPath(seg, col.copy(alpha = 0.75f * dimmed), style = Stroke((if (on && f != null) 2f else 1.3f).dp.toPx(), cap = StrokeCap.Round))
           }
         }
       }
@@ -123,7 +128,7 @@ fun MapScreen() {
       ids.forEachIndexed { k, i -> key(i.id) {
         val p = ease((t - k * 0.05f) / 0.5f)
         val sel by animateFloatAsState(if (f == i.id) 1.04f else 1f, calm(), label = "sel")
-        val dim by animateFloatAsState(if (f == null || f == i.id) 1f else 0.4f, calm(), label = "dim")
+        val dim by animateFloatAsState(if (f == null || f == i.id || i.id in lit) 1f else 0.4f, calm(), label = "dim")
         Box(Modifier.offset((16 - 26 * (1 - p)).dp, idY(k).dp).graphicsLayer {
           alpha = p * dim; val s = (0.92f + 0.08f * p) * sel; scaleX = s; scaleY = s
         }.press { if (f == i.id) Store.push(Route.IdentityR(i.id)) else focus = i.id }) { MiniCard(i, L.dp, cardH.dp, members[i.id] ?: listOf(i.id)) }
@@ -131,8 +136,10 @@ fun MapScreen() {
       apps.forEachIndexed { j, a -> key(a.id) {
         val p = ease((t - (0.1f + j * 0.02f)) / 0.5f)
         val dim by animateFloatAsState(if (a.id in linked) 1f else 0.3f, calm(), label = "adim")
-        Row(Modifier.offset((rx + 18 * (1 - p)).dp, appY(j).dp).graphicsLayer { alpha = p * dim }
-          .width((width - 16 - rx).dp).height(appH.dp).press { Store.push(Route.AccountR(a.id)) }
+        val sel by animateFloatAsState(if (f == MapModel.APP + a.id) 1.04f else 1f, calm(), label = "asel")
+        // like a card: the first tap focuses the App, a second tap on the focused one opens it
+        Row(Modifier.offset((rx + 18 * (1 - p)).dp, appY(j).dp).graphicsLayer { alpha = p * dim; scaleX = sel; scaleY = sel }
+          .width((width - 16 - rx).dp).height(appH.dp).press { if (f == MapModel.APP + a.id) Store.push(Route.AccountR(a.id)) else focus = MapModel.APP + a.id }
           .clip(RoundedCornerShape(14.dp)).background(pal.glass).padding(horizontal = 8.dp),
           verticalAlignment = Alignment.CenterVertically) {
           AppIcon(a, 30.dp); Spacer(Modifier.width(8.dp))

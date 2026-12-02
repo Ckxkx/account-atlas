@@ -203,6 +203,8 @@ struct AccountDetail: View {
                 }.buttonStyle(PressStyle(scale: 0.98)).foregroundStyle(.primary)
               }
             }.padding(.horizontal, 20)
+            // 密码（仅本机）: the password itself is in the Keychain, never in the account
+            PasswordSection(accountId: a.id)
             if !a.notes.isEmpty {
               Text("备注").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 26).padding(.bottom, 8)
@@ -223,8 +225,11 @@ struct AccountDetail: View {
           Button("取消", role: .cancel) {}
         } message: { Text("只显示打码后的账号，复制的是完整内容，60 秒后自动清除。") }
         .confirmationDialog("删除 \(a.name)？", isPresented: $askDelete, titleVisibility: .visible) {
-          Button("删除", role: .destructive) { store.mutate("已删除") { s in s.accounts.removeAll { $0.id == a.id } }; dismiss() }
-        } message: { Text("只删除这条记录，不影响你在那个网站上的账号。") }
+          Button("删除", role: .destructive) {
+            PwKeychain.delete(a.id)
+            store.mutate("已删除") { s in s.accounts.removeAll { $0.id == a.id } }; dismiss()
+          }
+        } message: { Text("只删除这条记录，不影响你在那个网站上的账号。" + (PwKeychain.has(a.id) ? "保存在这台设备上的密码也会一起删除，撤销也不会恢复。" : "")) }
       }
     }
   }

@@ -207,6 +207,8 @@ fun AccountDetail(id: String) {
         }
       }
     }
+    // 密码（仅本机）: the password itself is in the Keystore, never in the account
+    PasswordSection(a.id)
     if (a.notes.isNotEmpty()) {
       SectionLabel("备注")
       T(a.notes, 16f, modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(14.dp))
@@ -230,7 +232,8 @@ fun AccountDetail(id: String) {
       }
     },
     confirmButton = {}, dismissButton = { TextButton({ chooser = false }) { Text("取消") } })
-  if (askDelete) Confirm("删除 ${a.name}？", "只删除这条记录，不影响你在那个网站上的账号。", "删除", { askDelete = false }) {
+  if (askDelete) Confirm("删除 ${a.name}？", "只删除这条记录，不影响你在那个网站上的账号。" + (if (PwVault.has(a.id)) "保存在这台设备上的密码也会一起删除，撤销也不会恢复。" else ""), "删除", { askDelete = false }) {
+    PwVault.delete(a.id)
     Store.mutate("已删除") { s -> s.withoutAccount(a.id) }
     Store.dropRoutes(a.id)
   }

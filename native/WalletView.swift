@@ -201,10 +201,26 @@ struct AddCard: View {
 struct AppGrid: View {
   @Environment(Store.self) var store
   var body: some View {
+    // on the dashed 「添加…」 card (with cards of this kind before it) there is no card to show Apps for: a quiet
+    // line instead of jumping to every App. The empty wallet (only the start card) keeps the full grid.
+    let ghost = store.activeID == "add" && !store.deck.isEmpty
+    ZStack(alignment: .topLeading) {
+      if ghost {
+        Text("添加后，它注册过的网站会出现在这里").font(.system(size: 14)).foregroundStyle(.secondary)
+          .frame(maxWidth: .infinity, alignment: .leading).padding(.top, 4)
+          .transition(.opacity)
+      } else {
+        grid.transition(.opacity)
+      }
+    }
+    .animation(Motion.smooth, value: ghost)
+  }
+  @ViewBuilder var grid: some View {
     let i = store.active
     let list = i.map { store.accounts(of: $0.id) } ?? store.index.byName
-    let more = list.count > 11 ? list.count - 11 : 0
-    let shown = more > 0 ? Array(list.prefix(11)) : list
+    // at most two rows of 4: past 8, seven Apps and a 「+N 全部」 tile
+    let more = list.count > 8 ? list.count - 7 : 0
+    let shown = more > 0 ? Array(list.prefix(7)) : list
     VStack(alignment: .leading, spacing: 14) {
       HStack(alignment: .firstTextBaseline) {
         VStack(alignment: .leading, spacing: 2) {
@@ -236,7 +252,7 @@ struct AppGrid: View {
               Text("全部").font(.system(size: 12)).foregroundStyle(.secondary)
             }
           }.buttonStyle(PressStyle(scale: 0.9))
-        } else if let i {
+        } else if let i, list.count < 8 {   // a full second row has no room for the 添加 tile (the header has one)
           Button { store.route = .picker(i.id) } label: {
             VStack(spacing: 6) {
               Image(systemName: "plus").font(.system(size: 20, weight: .medium)).frame(width: 58, height: 58)

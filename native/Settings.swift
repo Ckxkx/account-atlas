@@ -43,6 +43,15 @@ struct SettingsSheet: View {
     .navigationDestination(isPresented: $exportForm) { ExportView() }
   }
 
+  @State private var appIcon: String = UIApplication.shared.alternateIconName ?? ""
+  private func setAppIcon(_ name: String) {
+    guard UIApplication.shared.supportsAlternateIcons, name != (UIApplication.shared.alternateIconName ?? "") else { return }
+    let old = appIcon
+    appIcon = name
+    UIApplication.shared.setAlternateIconName(name.isEmpty ? nil : name) { err in
+      if err != nil { DispatchQueue.main.async { appIcon = old } }
+    }
+  }
   @ViewBuilder private var topSections: some View {
     Section {
       NavigationLink { SyncView() } label: {
@@ -64,6 +73,11 @@ struct SettingsSheet: View {
         Text("浅色").tag("light")
         Text("跟随系统").tag("system")
       } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
+      // 2.7 可更换图标: 默认 = AppIcon, 星轨 = AppIconStar (both compiled by actool, see ios.yml)
+      Picker(selection: Binding(get: { appIcon }, set: { setAppIcon($0) })) {
+        Text("默认").tag("")
+        Text("星轨").tag("AppIconStar")
+      } label: { Label("App 图标", systemImage: "app.badge") }
       NavigationLink { OrderView() } label: { Label("调整卡片顺序", systemImage: "arrow.up.arrow.down") }
       NavigationLink { CategoriesView() } label: { Label("分类管理", systemImage: "folder") }
       Button { store.startTour(firstRun: false) } label: { Label("操作演示", systemImage: "hand.tap") }
@@ -122,7 +136,7 @@ struct SettingsSheet: View {
     Section {
       VStack(spacing: 6) {
         Text("账号星图").font(.system(size: 15, weight: .semibold))
-        Text("不保存任何密码 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary)
+        Text("密码只存本机钥匙串，不同步不备份 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary)
       }.frame(maxWidth: .infinity)
     }.listRowBackground(Color.clear)
   }
@@ -148,10 +162,11 @@ struct SettingsSheet: View {
     .confirmationDialog("清空全部数据？", isPresented: $askWipe, titleVisibility: .visible) {
       Button("清空全部数据", role: .destructive) {
         store.saveRestorePoint("wipe")
+        PwKeychain.deleteAll()   // 本机保存的密码 too (they were never in the restore point)
         store.mutate("已清空") { s in s.identities = []; s.accounts = [] }
         store.setKind(store.kind); dismiss()
       }
-    } message: { Text(sync.on ? "所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空。建议先导出备份。" : "所有邮箱、手机号和网站记录都会从这台设备上删除。建议先导出备份。") }
+    } message: { Text(sync.on ? "所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空；这台设备上保存的密码也会删除。建议先导出备份。" : "所有邮箱、手机号、网站记录和这台设备上保存的密码都会删除。建议先导出备份。") }
     .alert("导入备份？", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })) {
       Button("导入") { if let d = pendingImport, store.importBackup(d) { dismiss() }; pendingImport = nil }
       Button("取消", role: .cancel) { pendingImport = nil }

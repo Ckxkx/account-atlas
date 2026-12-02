@@ -7,6 +7,9 @@
   // (the CSS @media rule can't reach WAAPI animations). onfinish/finished still fire.
   const RM = matchMedia('(prefers-reduced-motion: reduce)');
   const calm = () => RM.matches;
+  // the wallet grid's column count (styles.css: 4, 6 from 560px), so its two-row cap follows it
+  const WIDE = matchMedia('(min-width:560px)');
+  WIDE.addEventListener?.('change', () => renderGrid());
   const _animate = Element.prototype.animate;
   Element.prototype.animate = function (k, o) {
     if (RM.matches && !(o && o.timeline)) o = typeof o === 'number' ? 0 : { ...o, duration: 0, delay: 0, endDelay: 0 };
@@ -676,16 +679,26 @@
   function renderGrid() {
     const i = cur();
     const g = $('#grid');
+    // on the dashed 「添加…」 card (with cards of this kind before it) there is no card to show Apps for: a quiet
+    // line instead of jumping to every App. The empty wallet (only the start card) keeps the full grid.
+    const ghost = !i && deck().length > 0, blk = g.closest('.block');
+    if (ghost !== blk.classList.contains('ghost')) {
+      blk.classList.toggle('ghost', ghost);
+      if (ui.tab === 'home' && !calm()) (ghost ? [$('#gridHint')] : [$('.block-head', blk), $('.panel', blk)]).forEach(el => el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 360, easing: 'ease-out' }));
+    }
+    if (ghost) { g.innerHTML = ''; return; }
     $('#gridTitle').textContent = i ? `${ttl(i)}` : '全部网站与 App';
     $('#gridSub').textContent = i ? `${i.type === 'login' ? '用它登录的' : '用它注册或绑定的'} ${accountsOf(i.id).length} 个网站与 App` : '';
     const list = i ? accountsOf(i.id) : state.accounts.slice().sort((a, b) => zh(a.name, b.name));
     // FLIP: remember where each icon was
     const before = {}, live = ui.tab === 'home';
     if (live) $$('.app[data-account]', g).forEach(el => before[el.dataset.account] = el.getBoundingClientRect());
-    const more = list.length > 11 ? list.length - 11 : 0;
-    const shown = more ? list.slice(0, 11) : list;
+    // at most two rows (4 columns, 6 on wide screens): past that, one row-slot less plus a 「+N 全部」 tile
+    const cap = 2 * (WIDE.matches ? 6 : 4);
+    const more = list.length > cap ? list.length - (cap - 1) : 0;
+    const shown = more ? list.slice(0, cap - 1) : list;
     g.innerHTML = shown.map(a => `<button class="app" data-account="${a.id}">${favIcon(a)}<span>${esc(a.handle ? hd(a.handle) : a.name)}</span></button>`).join('') +
-      (more ? `<button class="app add" data-identity="${i ? i.id : ''}"><span class="icon more">+${more}</span><span>全部</span></button>` : i ? `<button class="app add" data-new="account" data-preset="${i.id}"><span class="icon">${ICON.plus}</span><span>添加</span></button>` : '') +
+      (more ? `<button class="app add" data-identity="${i ? i.id : ''}"><span class="icon more">+${more}</span><span>全部</span></button>` : i && list.length < cap ? `<button class="app add" data-new="account" data-preset="${i.id}"><span class="icon">${ICON.plus}</span><span>添加</span></button>` : '') +
       (!list.length && !i ? '<div class="grid-empty">还没有网站，从右上角的 + 开始。</div>' : '');
     if (!live) return;
     let k = 0;
@@ -2051,7 +2064,9 @@
       const { apps, ay, pos, H, brk } = layout();
       // the focus never outlives its node: a delete (from this map's detail sheet or anywhere else) used to keep
       // it on the gone id, so every card and thread stayed dimmed until a reload. A duplicate moves to its node.
-      if (sel && !members.has(sel)) sel = [...members].find(([, g]) => g.includes(sel))?.[0] || null;
+      // An App focus ('a:<id>') goes when its App does.
+      if (sel?.startsWith('a:')) { if (!state.accounts.some(a => 'a:' + a.id === sel)) sel = null; }
+      else if (sel && !members.has(sel)) sel = [...members].find(([, g]) => g.includes(sel))?.[0] || null;
       const W = box.clientWidth || 360, L = Math.round(Math.min(160, W * .42)), AW = Math.round(Math.min(W * .4, 280)), R = W - IN - AW;
       const paths = [];
       for (const p of pos) for (const a of nodeAccs(p.ids)) {
@@ -2064,7 +2079,7 @@
         ${pos.map(p => { const c = nodeAccs(p.ids).length, ap = p.ids.some(x => idById(x)?.apple === true), bt = p.i.type === 'login' ? bindTag(p.i) : '';
           // bindings (微信 → 手机号) are not threads: a small tag on the node says which number, the detail says the rest
           return `<button class="mcard${p.i.type === 'phone' ? ' sim' : ''}" data-map-identity="${p.i.id}" style="top:${p.y}px;left:${IN}px;width:${L}px;--c:${p.i.color};--g:${skin(p.i.color)}"><span class="mk">${idGlyph(p.i)}<b>${c}</b>${ap ? `<em class="mtag apple" aria-label="Apple ID">${ICON.apple}</em>` : ''}${bt ? `<em class="mtag">${esc(bt)}</em>` : ''}</span><span class="mv">${esc(ttl(p.i))}</span>${p.i.label ? `<span class="ms">${esc(display(p.i))}</span>` : ''}</button>`; }).join('')}
-        ${apps.map(a => `<button class="mapp ${a.identityIds.length ? '' : 'loose'}" data-account="${a.id}" style="top:${ay[a.id]}px;left:${R}px;width:${AW}px">${favIcon(a)}<span class="mn">${esc(a.name)}${handle(a)}</span></button>`).join('')}`;
+        ${apps.map(a => `<button class="mapp ${a.identityIds.length ? '' : 'loose'}" data-map-app="${a.id}" style="top:${ay[a.id]}px;left:${R}px;width:${AW}px">${favIcon(a)}<span class="mn">${esc(a.name)}${handle(a)}</span></button>`).join('')}`;
       built = dataVer + ':' + W;
       apply(); if (running) draw();
     }
@@ -2076,19 +2091,26 @@
       ps.forEach(p => { const len = p._len || (p._len = Math.ceil(p.getTotalLength()) + 2); p.style.strokeDasharray = `${len}px ${len}px`; p.style.strokeDashoffset = `${len}px`; });   // hidden until the draw starts, no flash
       requestAnimationFrame(() => requestAnimationFrame(() => { ps.forEach((p, k) => { const len = p._len; p.style.strokeDasharray = p.style.strokeDashoffset = ''; if (!running) return; p.animate([{ strokeDasharray: `${len}px ${len}px`, strokeDashoffset: `${len}px` }, { strokeDasharray: `${len}px ${len}px`, strokeDashoffset: '0px' }], { duration: 700, delay: 60 + Math.min(k, 20) * 18, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'backwards' }); }); }));
     }
+    // one focus at a time: a card (its node id) or an App ('a:<id>'). The focused node is .on (scaled), the
+    // nodes it is threaded to are .lit (full opacity), everything else dims.
     function apply() {
       const box = $('#mapBox'); if (!box) return;
       box.classList.toggle('focus', !!sel);
-      const linked = new Set(sel ? nodeAccs(members.get(sel) || [sel]).map(a => a.id) : []);
-      $$('.threads path', box).forEach(p => p.classList.toggle('on', p.dataset.i === sel));
-      $$('.mcard', box).forEach(c => c.classList.toggle('on', c.dataset.mapIdentity === sel));
-      $$('.mapp', box).forEach(c => c.classList.toggle('on', linked.has(c.dataset.account)));
+      const app = sel?.startsWith('a:') ? sel.slice(2) : null, acc = app && state.accounts.find(a => a.id === app);
+      const linked = new Set(app ? [] : sel ? nodeAccs(members.get(sel) || [sel]).map(a => a.id) : []);
+      const cards = new Set(acc ? [...members].filter(([, g]) => acc.identityIds.some(x => g.includes(x))).map(([n]) => n) : []);
+      $$('.threads path', box).forEach(p => p.classList.toggle('on', app ? p.dataset.a === app : p.dataset.i === sel));
+      $$('.mcard', box).forEach(c => { c.classList.toggle('on', c.dataset.mapIdentity === sel); c.classList.toggle('lit', cards.has(c.dataset.mapIdentity)); });
+      $$('.mapp', box).forEach(c => { c.classList.toggle('on', c.dataset.mapApp === app); c.classList.toggle('lit', linked.has(c.dataset.mapApp)); });
     }
     document.addEventListener('click', e => {
       if (ui.tab !== 'graph' || e.target.closest('.sheet,.menu,#tabbar,.top')) return;
       const c = e.target.closest('[data-map-identity]');
       if (c) { const id = c.dataset.mapIdentity; if (sel === id) showIdentity(id); else { sel = id; apply(); } return; }
-      if (!e.target.closest('.mapp') && sel) { sel = null; apply(); }
+      // an App tile works like a card: the first tap focuses it, a second tap on the focused one opens it
+      const m = e.target.closest('[data-map-app]');
+      if (m) { const id = m.dataset.mapApp; if (sel === 'a:' + id) showAccount(id); else { sel = 'a:' + id; apply(); } return; }
+      if (sel) { sel = null; apply(); }
     });
     let rz;
     return {

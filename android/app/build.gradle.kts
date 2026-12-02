@@ -113,9 +113,12 @@ abstract class CopyBackgrounds : DefaultTask() {
 // Swap that file to change the logo; mipmaps are generated from it at build time.
 abstract class GenLauncherIcons : DefaultTask() {
   @get:InputFile abstract val source: RegularFileProperty
+  // 2.7 可更换图标: a second artwork (星轨), emitted as @mipmap/ic_launcher_star for its activity-alias
+  @get:InputFile abstract val starSource: RegularFileProperty
   @get:OutputDirectory abstract val outputDir: DirectoryProperty
   @TaskAction fun run() {
     val src = ImageIO.read(source.get().asFile)
+    val star = ImageIO.read(starSource.get().asFile)
     val root = outputDir.get().asFile
     root.deleteRecursively()
     fun scaled(img: BufferedImage, n: Int): BufferedImage {
@@ -135,18 +138,23 @@ abstract class GenLauncherIcons : DefaultTask() {
       return o
     }
     val dens = mapOf("mdpi" to 1.0, "hdpi" to 1.5, "xhdpi" to 2.0, "xxhdpi" to 3.0, "xxxhdpi" to 4.0)
-    for ((d, k) in dens) {
-      val dir = root.resolve("mipmap-$d"); dir.mkdirs()
-      // adaptive background layer: 108dp, artwork drawn at 86dp in the middle and its edges
-      // stretched outwards, so the launcher mask (~72dp) shows the whole glyph
+    // adaptive background layer: 108dp, artwork drawn at 86dp in the middle and its edges
+    // stretched outwards, so the launcher mask (~72dp) shows the whole glyph
+    fun adaptive(img: BufferedImage, k: Double): BufferedImage {
       val full = (108 * k).toInt(); val inner = (86 * k).toInt(); val off = (full - inner) / 2
-      val art = scaled(src, inner)
+      val art = scaled(img, inner)
       val bg = BufferedImage(full, full, BufferedImage.TYPE_INT_ARGB)
       for (y in 0 until full) for (x in 0 until full) {
         val sx = (x - off).coerceIn(0, inner - 1); val sy = (y - off).coerceIn(0, inner - 1)
         bg.setRGB(x, y, art.getRGB(sx, sy) or (0xff shl 24))
       }
-      ImageIO.write(bg, "png", dir.resolve("ic_launcher_art.png"))
+      return bg
+    }
+    for ((d, k) in dens) {
+      val dir = root.resolve("mipmap-$d"); dir.mkdirs()
+      ImageIO.write(adaptive(src, k), "png", dir.resolve("ic_launcher_art.png"))
+      ImageIO.write(adaptive(star, k), "png", dir.resolve("ic_launcher_star_art.png"))
+      ImageIO.write(scaled(star, (48 * k).toInt()), "png", dir.resolve("ic_launcher_star_flat.png"))
       // plain square for in-app use (toast) and legacy launchers
       ImageIO.write(scaled(src, (48 * k).toInt()), "png", dir.resolve("ic_launcher_flat.png"))
     }
@@ -179,6 +187,9 @@ abstract class GenLauncherIcons : DefaultTask() {
 """
     any.resolve("ic_launcher.xml").writeText(xml)
     any.resolve("ic_launcher_round.xml").writeText(xml)
+    val starXml = xml.replace("@mipmap/ic_launcher_art", "@mipmap/ic_launcher_star_art")
+    any.resolve("ic_launcher_star.xml").writeText(starXml)
+    any.resolve("ic_launcher_star_round.xml").writeText(starXml)
   }
 }
 
@@ -190,6 +201,7 @@ val copyBackgrounds = tasks.register<CopyBackgrounds>("copyCardBackgrounds") {
 }
 val genLauncher = tasks.register<GenLauncherIcons>("genLauncherIcons") {
   source.set(rootProject.layout.projectDirectory.file("icon-src/icon-1024.png"))
+  starSource.set(rootProject.layout.projectDirectory.file("icon-src/icon-star-1024.png"))
 }
 
 androidComponents {
