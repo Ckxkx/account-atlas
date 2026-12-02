@@ -87,7 +87,7 @@ struct Glow: View {
   @Environment(Store.self) var store
   @Environment(\.colorScheme) var scheme
   var body: some View {
-    let c = Color(hex: store.active?.color ?? "#3a3a3c")
+    let c = Color(hex: store.active.map { cardTint($0) } ?? "#3a3a3c")
     ZStack {
       (scheme == .dark ? Color.black : Color(hex: "#f2f2f7"))
       RadialGradient(colors: [c.opacity(scheme == .dark ? 0.55 : 0.32), .clear], center: UnitPoint(x: 0.5, y: 0.18), startRadius: 0, endRadius: 420)
@@ -229,7 +229,7 @@ struct AppGrid: View {
         }
         Spacer()
         Button { store.route = .picker(i?.id) } label: { Label("添加", systemImage: "plus").font(.system(size: 14, weight: .semibold)) }
-          .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color(hex: i?.color ?? "#0a84ff"))
+          .buttonStyle(.bordered).buttonBorderShape(.capsule).tint(Color(hex: i.map { cardTint($0) } ?? "#0a84ff"))
       }
       LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8, alignment: .top), count: 4), spacing: 16) {
         ForEach(shown) { a in

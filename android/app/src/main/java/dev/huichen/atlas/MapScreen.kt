@@ -98,11 +98,12 @@ fun MapScreen() {
 
       // threads
       val focusAlpha = ids.associate { i -> i.id to key(i.id) { animateFloatAsState(if (f == null || f == i.id || i.id in lit) 1f else 0.1f, calm(), label = "f").value } }
+      val cols = ids.associate { it.id to cardColor(it) }
       Canvas(Modifier.fillMaxSize()) {
         val pm = PathMeasure()
         ids.forEachIndexed { k, i ->
           val y0 = (idY(k) + cardH / 2).dp.toPx()
-          val col = hex(i.color)
+          val col = cols[i.id] ?: hex(i.color)
           // only App ↔ identity threads: a 微信 / QQ binding is a tag on its node, not a line
           apps.filter { inNode(it, i.id) }.forEach { a ->
             val j = appIndex[a.id] ?: return@forEach
@@ -155,8 +156,8 @@ fun MiniCard(i: Identity, w: Dp, h: Dp, group: List<String> = listOf(i.id)) {
   val n = Store.data.accounts.count { a -> a.identityIds.any { it in group } }
   val apple = group.any { Store.identity(it)?.isAppleID == true }
   val tag = bindTags(Store.bindsOf(i))
-  val c = hex(i.color)
-  Column(Modifier.size(w, h).shadow(10.dp, CardShape(i.isPhone), ambientColor = c, spotColor = c).skin(i.color, CardShape(i.isPhone)).padding(horizontal = 11.dp),
+  val c = cardColor(i)
+  Column(Modifier.size(w, h).shadow(10.dp, CardShape(i.isPhone), ambientColor = c, spotColor = c).skin(cardHex(i), CardShape(i.isPhone)).padding(horizontal = 11.dp),
     verticalArrangement = Arrangement.Center) {
     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.graphicsLayer { alpha = 0.85f }) {
       if (i.isESim) T("eSIM", 9f, FontWeight.Bold, Color.White, lines = 1)

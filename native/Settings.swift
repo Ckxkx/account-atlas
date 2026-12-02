@@ -257,8 +257,8 @@ struct OrderView: View {
         ForEach(list) { i in
           HStack(spacing: 12) {
             IdentityGlyph(identity: i, size: 13).foregroundStyle(.white).frame(width: 46, height: 30)
-              .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
-              .shadow(color: Color(hex: i.color).opacity(0.35), radius: 5, y: 2)
+              .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
+              .shadow(color: Color(hex: cardTint(i)).opacity(0.35), radius: 5, y: 2)
             VStack(alignment: .leading, spacing: 1) {
               Text(store.title(i)).font(.system(size: 16, weight: .medium))
               if !i.label.isEmpty { Text(store.display(i)).font(.system(size: 13)).foregroundStyle(.secondary) }

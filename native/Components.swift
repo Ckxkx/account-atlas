@@ -455,6 +455,8 @@ struct WalletCard: View {
     let shape = CardShape(sim: i.isPhone)
     // 卡片背景: a picture (own, if its file is on this device, else official) replaces the colour face and the poster
     let pic = CardPics.shared.image(for: i)
+    // the shadow under the card follows the cover (2.8)
+    let glow = cardTint(i)
     ZStack(alignment: .topLeading) {
       if let pic {
         // Color.clear takes the card's size; the picture fills it without growing the stack
@@ -519,7 +521,7 @@ struct WalletCard: View {
         .padding(.trailing, 14).padding(.bottom, 51)
       }
     }
-    .bakedShadow(shape, key: "card\(i.isPhone)\(i.color)", color: Color(hex: i.color).opacity(0.45), radius: 22, y: 14)
+    .bakedShadow(shape, key: "card\(i.isPhone)\(glow)", color: Color(hex: glow).opacity(0.45), radius: 22, y: 14)
   }
   func cardTitle(_ i: Identity) -> String {
     if i.isLogin { return i.label.isEmpty ? i.kindName : i.kindName + " · " + store.labelText(i.label) }
@@ -584,12 +586,12 @@ struct IdentityCaps: View {
       if list.isEmpty { Text("未关联").font(.caption).foregroundStyle(.secondary) }
       ForEach(list) { i in
         HStack(spacing: 4) {
-          Circle().fill(Color(hex: i.color)).frame(width: 6, height: 6)
+          Circle().fill(Color(hex: cardTint(i))).frame(width: 6, height: 6)
           Text(store.title(i)).lineLimit(1)
         }
         .font(.system(size: 12, weight: .medium))
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(Color(hex: i.color).opacity(0.16), in: Capsule())
+        .background(Color(hex: cardTint(i)).opacity(0.16), in: Capsule())
       }
     }
   }

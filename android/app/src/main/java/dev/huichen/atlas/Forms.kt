@@ -184,7 +184,7 @@ fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
         }
       }
       Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp).graphicsLayer { scaleX = sc; scaleY = sc },
-        tint = if (on) hex(i.color) else pal.secondary.copy(alpha = 0.5f))
+        tint = if (on) cardColor(i) else pal.secondary.copy(alpha = 0.5f))
     }
   }
   list.forEachIndexed { k, i -> if (k > 0) Divider(); row(i, k == 0) }
@@ -325,7 +325,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
     }
   }
 
-  Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(hex(color).copy(alpha = 0.18f), Color.Transparent)))) {
+  Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(cardColor(preview).copy(alpha = 0.18f), Color.Transparent)))) {
     Column {
       SheetBar("取消", if (existing == null) "新身份" else "编辑", if (existing == null) "添加" else "保存", valid, onRight = ::save)
       FormScroll {
@@ -379,7 +379,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
                   if (i != null && i.label.isNotEmpty()) T(Store.display(i), 12f, color = pal.secondary)
                 }
                 Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp),
-                  tint = if (on) (i?.let { hex(it.color) } ?: pal.accent) else pal.secondary.copy(alpha = 0.5f))
+                  tint = if (on) (i?.let { cardColor(it) } ?: pal.accent) else pal.secondary.copy(alpha = 0.5f))
               }
             }
             opt(null, null, "不绑定")

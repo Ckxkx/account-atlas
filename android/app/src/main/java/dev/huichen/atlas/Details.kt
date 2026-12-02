@@ -100,7 +100,7 @@ fun IdentityDetail(id: String) {
   val hap = haptics()
   var askDelete by remember { mutableStateOf(false) }
   SheetScroll(aura = {
-    Box(Modifier.fillMaxWidth().height(420.dp).fadeDown().blur(70.dp).graphicsLayer { alpha = 0.55f }.skin(i.color, RoundedCornerShape(0.dp)))
+    Box(Modifier.fillMaxWidth().height(420.dp).fadeDown().blur(70.dp).graphicsLayer { alpha = 0.55f }.skin(cardHex(i), RoundedCornerShape(0.dp)))
   }) {
     WalletCard(i, Modifier.padding(horizontal = 28.dp).padding(top = 8.dp))
     Row(Modifier.padding(horizontal = 20.dp).padding(top = 26.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

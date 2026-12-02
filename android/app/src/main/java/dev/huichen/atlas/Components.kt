@@ -325,7 +325,7 @@ fun WalletCard(i: Identity, modifier: Modifier = Modifier, shadow: Boolean = tru
   val ctxAct = androidx.compose.ui.platform.LocalContext.current.fragmentActivity()
   val accs = Store.accountsOf(i.id)
   val shape = CardShape(i.isPhone)
-  val glow = hex(i.color)
+  val glow = cardColor(i)   // the shadow follows the cover
   val poster = remember(accs) { accs.sortedByDescending { it.createdAt }.map { brandColor(it.name, it.domain) } }
   // a card background (docs/card-backgrounds.md) replaces the colour face and the poster; decoded off the main thread
   val bgKey = CardPics.keyFor(i)
@@ -439,7 +439,7 @@ fun IdentityCaps(ids: List<String>) {
   Row(horizontalArrangement = Arrangement.spacedBy(5.dp)) {
     if (list.isEmpty()) T("未关联", 12f, color = pal.secondary)
     list.forEach { i ->
-      val c = hex(i.color)
+      val c = cardColor(i)
       Row(Modifier.clip(CircleShape).background(c.copy(alpha = 0.16f)).padding(horizontal = 7.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(6.dp).clip(CircleShape).background(c)); Spacer(Modifier.width(4.dp))
         T(Store.title(i), 12f, FontWeight.Medium, lines = 1)
@@ -474,7 +474,8 @@ fun ReelRow(a: Account, meta: String? = null, onClick: () -> Unit) {
 
 @Composable
 fun SmallCard(i: Identity, icon: ImageVector, w: Dp, h: Dp) {
-  Box(Modifier.size(w, h).clip(CardShape(i.isPhone)).drawBehindCompat { drawRect(skinBrush(i.color, size)) }, contentAlignment = Alignment.Center) {
+  val skin = cardHex(i)
+  Box(Modifier.size(w, h).clip(CardShape(i.isPhone)).drawBehindCompat { drawRect(skinBrush(skin, size)) }, contentAlignment = Alignment.Center) {
     if (i.isESim) T("eSIM", (h.value * 0.36f), FontWeight.Bold, Color.White, lines = 1)
     else if (i.isLogin) LoginGlyph(i, h * 0.6f)
     else Icon(icon, null, Modifier.size(h * 0.5f), tint = Color.White)
