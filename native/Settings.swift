@@ -43,6 +43,15 @@ struct SettingsSheet: View {
     .navigationDestination(isPresented: $exportForm) { ExportView() }
   }
 
+  @State private var appIcon: String = UIApplication.shared.alternateIconName ?? ""
+  private func setAppIcon(_ name: String) {
+    guard UIApplication.shared.supportsAlternateIcons, name != (UIApplication.shared.alternateIconName ?? "") else { return }
+    let old = appIcon
+    appIcon = name
+    UIApplication.shared.setAlternateIconName(name.isEmpty ? nil : name) { err in
+      if err != nil { DispatchQueue.main.async { appIcon = old } }
+    }
+  }
   @ViewBuilder private var topSections: some View {
     Section {
       NavigationLink { SyncView() } label: {
@@ -64,6 +73,11 @@ struct SettingsSheet: View {
         Text("浅色").tag("light")
         Text("跟随系统").tag("system")
       } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
+      // 2.7 可更换图标: 默认 = AppIcon, 星轨 = AppIconStar (both compiled by actool, see ios.yml)
+      Picker(selection: Binding(get: { appIcon }, set: { setAppIcon($0) })) {
+        Text("默认").tag("")
+        Text("星轨").tag("AppIconStar")
+      } label: { Label("App 图标", systemImage: "app.badge") }
       NavigationLink { OrderView() } label: { Label("调整卡片顺序", systemImage: "arrow.up.arrow.down") }
       NavigationLink { CategoriesView() } label: { Label("分类管理", systemImage: "folder") }
       Button { store.startTour(firstRun: false) } label: { Label("操作演示", systemImage: "hand.tap") }
