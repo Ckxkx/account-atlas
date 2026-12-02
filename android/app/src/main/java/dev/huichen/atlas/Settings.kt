@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Cloud
 import androidx.compose.material.icons.outlined.CloudSync
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Contrast
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -133,6 +134,8 @@ fun SettingsMain(go: (String) -> Unit) {
   val ctx = LocalContext.current
   var askWipe by remember { mutableStateOf(false) }
   var themeMenu by remember { mutableStateOf(false) }
+  var iconMenu by remember { mutableStateOf(false) }
+  var appIcon by remember { mutableStateOf(AppIcon.current(ctx)) }
   val act = ctx.fragmentActivity()
   // 2.6: what 导出 writes (encrypted or plain) is made first, then the file picker saves exactly that
   var pendingExport by remember { mutableStateOf<String?>(null) }
@@ -188,6 +191,16 @@ fun SettingsMain(go: (String) -> Unit) {
           DropdownMenu(themeMenu, { themeMenu = false }, Modifier.align(Alignment.TopEnd)) {
             listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (k, n) ->
               DropdownMenuItem({ Text(n) }, { themeMenu = false; Store.putTheme(k) })
+            }
+          }
+        }
+        Divider()
+        // 2.7 可更换图标 (launcher may take a few seconds to redraw the home-screen icon)
+        Box {
+          SettingRow(Icons.Outlined.Apps, "App 图标", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "默认", 17f, color = pal.secondary) }) { iconMenu = true }
+          DropdownMenu(iconMenu, { iconMenu = false }, Modifier.align(Alignment.TopEnd)) {
+            AppIcon.options.forEach { (k, n) ->
+              DropdownMenuItem({ Text(n) }, { iconMenu = false; AppIcon.set(ctx, k); appIcon = AppIcon.current(ctx) })
             }
           }
         }
