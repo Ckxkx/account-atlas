@@ -1,4 +1,4 @@
-<p align="center"><img src="icon-512.png" width="112" alt="账号星图"></p>
+<p align="center"><img src="docs/logo-star.png" width="112" alt="账号星图"></p>
 <h1 align="center">账号星图 · Atlas</h1>
 <p align="center">这个邮箱注册过什么？那个手机号绑了哪些 App？一眼看清。</p>
 <p align="center">网页 · iOS · 安卓 三端可用，iOS 用 SwiftUI、安卓用 Jetpack Compose 原生编写，数据加密同步互通</p>
