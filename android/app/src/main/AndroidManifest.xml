@@ -4,16 +4,9 @@
   <uses-permission android:name="android.permission.VIBRATE" />
   <!-- cleartext is on only for WebDAV on a LAN NAS: Sync.davBase refuses http:// unless the host is an IP, a .local
        name or a single-label name (same scope as iOS NSAllowsLocalNetworking); everything else in the app is https -->
-  <!-- 密码存在哪 › 打开: Android 11+ only sees these packages when they are listed here -->
-  <queries>
-    <package android:name="com.google.android.gms" />
-    <package android:name="com.x8bit.bitwarden" />
-    <package android:name="com.onepassword.android" />
-    <package android:name="com.kunzisoft.keepass.free" />
-    <package android:name="com.kunzisoft.keepass.libre" />
-  </queries>
   <application
     android:allowBackup="false"
+    android:dataExtractionRules="@xml/data_extraction_rules"
     android:usesCleartextTraffic="true"
     android:icon="@mipmap/ic_launcher"
     android:roundIcon="@mipmap/ic_launcher_round"

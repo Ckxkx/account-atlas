@@ -265,6 +265,7 @@ fun GlassAlertDialog(
   dismissButton: (@Composable () -> Unit)? = null,
   title: (@Composable () -> Unit)? = null,
   text: (@Composable () -> Unit)? = null,
+  properties: androidx.compose.ui.window.DialogProperties = androidx.compose.ui.window.DialogProperties(),
 ) {
   val dark = pal.dark
   var blurred by remember { mutableStateOf(false) }
@@ -283,6 +284,7 @@ fun GlassAlertDialog(
     text = text,
     shape = shape,
     containerColor = if (blurred) base.copy(alpha = if (dark) 0.74f else 0.8f) else base,
+    properties = properties,
   )
 }
 
