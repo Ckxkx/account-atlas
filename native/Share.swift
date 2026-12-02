@@ -39,14 +39,14 @@ struct ShareSheet: View {
             } label: {
               HStack(spacing: 12) {
                 IdentityGlyph(identity: i, size: 12).foregroundStyle(.white).frame(width: 36, height: 24)
-                  .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+                  .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
                 VStack(alignment: .leading, spacing: 1) {
                   Text(store.title(i)).foregroundStyle(.primary).lineLimit(1)
                   Text(i.kindName + " · \(store.accounts(of: i.id).count) 个 App").font(.system(size: 12)).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
-                  .foregroundStyle(on ? Color(hex: i.color) : Color.secondary.opacity(0.5))
+                  .foregroundStyle(on ? Color(hex: cardTint(i)) : Color.secondary.opacity(0.5))
               }
             }
           }
@@ -94,7 +94,7 @@ struct ShareCard: View {
     let order = store.index.allCategories
     let cats = Dictionary(grouping: accs, by: \.category).map { ($0.key, $0.value.count) }
       .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : (order.firstIndex(of: $0.0) ?? .max) < (order.firstIndex(of: $1.0) ?? .max) }
-    let accent = Color(hex: ids.first?.color ?? "#0a84ff")
+    let accent = Color(hex: ids.first.map { cardTint($0) } ?? "#0a84ff")
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
         Image(uiImage: UIImage(named: "AppIcon60x60") ?? UIImage(systemName: "rectangle.stack.fill")!)
@@ -170,7 +170,7 @@ struct ShareCard: View {
     .foregroundStyle(.white)
     .padding(14)
     .frame(maxWidth: .infinity, alignment: .leading)
-    .background(skinGradient(i.color), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .background(skinGradient(cardTint(i)), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(.white.opacity(0.22), lineWidth: 0.6))
   }
 }

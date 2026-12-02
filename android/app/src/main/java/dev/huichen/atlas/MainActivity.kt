@@ -251,7 +251,7 @@ fun Shell(startTab: Int) {
 
 @Composable
 fun Glow() {
-  val c = androidx.compose.animation.animateColorAsState(hex(Store.active?.color ?: "#3a3a3c"), tween(600), label = "glow").value
+  val c = androidx.compose.animation.animateColorAsState(hex(Store.active?.let { cardHex(it) } ?: "#3a3a3c"), tween(600), label = "glow").value
   val dark = pal.dark
   Canvas(Modifier.fillMaxSize()) {
     drawRect(if (dark) Color.Black else hex("#f2f2f7"))

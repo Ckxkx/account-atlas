@@ -246,7 +246,7 @@ private fun GridBody(modifier: Modifier) {
   // at most two rows of 4: past 8, seven Apps and a 「+N 全部」 tile
   val more = if (list.size > 8) list.size - 7 else 0
   val shown = if (more > 0) list.take(7) else list
-  val tint = hex(i?.color ?: "#0a84ff")
+  val tint = hex(i?.let { cardHex(it) } ?: "#0a84ff")
   Column(modifier, verticalArrangement = Arrangement.spacedBy(14.dp)) {
     Row(verticalAlignment = Alignment.CenterVertically) {
       Column(Modifier.weight(1f)) {

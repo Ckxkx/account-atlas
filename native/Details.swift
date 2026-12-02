@@ -44,7 +44,7 @@ struct IdentityDetail: View {
           }
         }
         .background(alignment: .top) {
-          skinGradient(i.color).frame(height: 420).blur(radius: 70).opacity(0.55).ignoresSafeArea()
+          skinGradient(cardTint(i)).frame(height: 420).blur(radius: 70).opacity(0.55).ignoresSafeArea()
         }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
         .confirmationDialog("删除 \(store.title(i))？", isPresented: $askDelete, titleVisibility: .visible) {
@@ -114,7 +114,7 @@ struct IdentityDetail: View {
   func identityRow(_ i: Identity, sub: String) -> some View {
     HStack(spacing: 12) {
       IdentityGlyph(identity: i, size: 15).foregroundStyle(.white).frame(width: 40, height: 28)
-        .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+        .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
       VStack(alignment: .leading, spacing: 2) {
         Text(store.title(i)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
         Text(sub).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -191,7 +191,7 @@ struct AccountDetail: View {
                 Button { store.route = .identity(i.id) } label: {
                   HStack(spacing: 12) {
                     IdentityGlyph(identity: i, size: 15).foregroundStyle(.white).frame(width: 40, height: 28)
-                      .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+                      .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
                     VStack(alignment: .leading, spacing: 2) {
                       Text(store.title(i)).font(.system(size: 16, weight: .semibold))
                       if !i.label.isEmpty { Text(store.display(i)).font(.system(size: 13)).foregroundStyle(.secondary) }

@@ -1,7 +1,7 @@
 # 卡片背景
 
-A wallet card (邮箱 / 手机号 / 微信 QQ) can wear a picture instead of its colour. The colour stays (map, glow,
-threads, shadows); only the big wallet card face changes. Map mini cards keep the colour.
+A wallet card (邮箱 / 手机号 / 微信 QQ) can wear a picture instead of its colour. The big wallet card face shows the
+picture; everything else that is derived from the card colour follows the cover (since 2.8, see 「封面取色」 below).
 
 ## Data (synced, all clients keep unknown keys as before)
 
@@ -69,3 +69,23 @@ Hint under the grid:
 
 Text on a picture card stays white; a scrim darkens the top (~38% black → clear by 38%) and the bottom
 (clear from 48% → ~55% black) so the label, count and value stay readable on any picture.
+
+## 封面取色 (2.8)
+
+Everything outside the wallet card face that used the card colour (the glow behind the wallet, the card's own shadow,
+the identity detail aura, identity chips on App rows, check marks in pickers, small card swatches in rows / pickers /
+卡片顺序, map threads and map mini cards, the edit form's top tint, the 添加 button tint, the share sheet accent and
+identity blocks) uses the **cover colour** instead when the card shows a picture. Cards without a picture are unchanged.
+The colour swatches in the form (卡面) still show the colours themselves.
+
+Cover colour of a picture, same recipe on all clients: downscale to 32×20, average the pixels weighted by
+`0.15 + saturation × value` (HSV), then if saturation ≥ 0.08 lift it to `min(0.85, s × 1.25 + 0.05)`, and clamp value
+to 0.42–0.82. Result is a `#rrggbb`.
+
+Computed off the main thread once per picture and kept in memory for the session, keyed by `pic:<id>` / `bg:<id>`
+(web: `p<id>` / `b<id>`, and a hash of the picture for the form preview). Until it is ready the card colour is used.
+Nothing is stored or synced; the data format is unchanged.
+- web: `ic(i)` in app.js returns `var(--tint-<key>, <colour>)`; the var is set on `<html>` when ready, so everything
+  on screen recolours without a re-render. `tintHex(i)` awaits the hex for canvas drawing (share image).
+- iOS: `cardTint(_:)` / `CardPics.tint(for:)` (observable `tints`), ImageIO thumbnail in a detached task.
+- Android: `cardHex(i)` / `cardColor(i)` → `CardTints` (Compose state map), decoded with inSampleSize 16 on IO.
