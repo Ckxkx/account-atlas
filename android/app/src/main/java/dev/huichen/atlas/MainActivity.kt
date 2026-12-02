@@ -105,6 +105,7 @@ class MainActivity : FragmentActivity() {
     CardPics.init(applicationContext, picIds(Store.realData()))
     AppLock.init(applicationContext)
     AppLock.applyRecents(this)
+    PwVault.init(applicationContext)
     Updater.init(applicationContext)
     if (intent?.hasExtra("atlasRoute") == true || intent?.hasExtra("atlasTab") == true) Store.seedDemo()
     IconCache.prewarm(applicationContext)
@@ -130,7 +131,7 @@ class MainActivity : FragmentActivity() {
     enableEdgeToEdge(SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
     setContent { AtlasRoot(startTab) }
   }
-  override fun onResume() { super.onResume(); AppLock.onResume(); Sync.runNow(); Store.checkClipboard(applicationContext); Updater.maybeCheck() }
+  override fun onResume() { super.onResume(); AppLock.onResume(); Sync.runNow(); Store.checkClipboard(applicationContext); PwVault.checkClipboard(); Updater.maybeCheck() }
   // 2.6: with the 应用锁 on, the screen is covered as soon as the app leaves the front (app switcher)
   override fun onPause() { AppLock.onPause(); super.onPause() }
   // 2.5: values shown with the eye are masked again whenever the app leaves the screen

@@ -43,11 +43,11 @@ import LocalAuthentication
     }
   }
 
-  func authenticate(_ reason: String) async -> Bool {
+  /// [ctx]: pass one in to reuse the evaluated context for a Keychain read (密码)
+  func authenticate(_ reason: String, context ctx: LAContext = LAContext()) async -> Bool {
     guard !authing else { return false }
     authing = true
     defer { authing = false }
-    let ctx = LAContext()
     ctx.localizedCancelTitle = "取消"
     do { return try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) } catch { return false }
   }

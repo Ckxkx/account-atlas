@@ -321,11 +321,6 @@ data class Account(
   val icon: String? = null,
   /** 2.5: part of the sample data. Written only when true. */
   val demo: Boolean? = null,
-  /** 密码存在哪: id of the password manager that holds this account's password (PW_MANAGERS, or "other").
-   *  Never the password itself — the app stores none. Written only when set. */
-  val pwAt: String? = null,
-  /** 密码存在哪 › 其他: the user's own name for it. Written only when set. */
-  val pwAtName: String? = null,
   /** fields from newer clients, written back untouched (AccountSerializer) */
   @kotlinx.serialization.Transient val extra: Map<String, JsonElement> = emptyMap(),
 )
@@ -349,27 +344,6 @@ object AccountSerializer : KSerializer<Account> {
     if (value.extra.isEmpty()) { e.encodeJsonElement(o); return }
     e.encodeJsonElement(JsonObject(value.extra.filterKeys { it !in known && it !in o } + o))
   }
-}
-
-// MARK: 密码存在哪 — which password manager holds an account's password (mirrors Model.swift PwManagers)
-
-/** A password manager the user can pick. [app]: its name in 「没装 XX」. [pkgs]: Android packages that open it, in order
- *  (empty = nothing to open from here). */
-data class PwManager(val id: String, val name: String, val pkgs: List<String> = emptyList(), val app: String = name)
-const val PW_OTHER = "other"
-val PW_MANAGERS = listOf(
-  PwManager("apple", "「密码」App / iCloud 钥匙串"),
-  PwManager("google", "Google 密码管理器", listOf("com.google.android.gms")),
-  PwManager("bitwarden", "Bitwarden", listOf("com.x8bit.bitwarden")),
-  PwManager("1password", "1Password", listOf("com.onepassword.android")),
-  PwManager("keepass", "KeePass（KeePassDX）", listOf("com.kunzisoft.keepass.free", "com.kunzisoft.keepass.libre"), "KeePassDX"),
-  PwManager("browser", "浏览器"),
-)
-/** what to show for an account's 密码存在哪 (null = 未设置). An id this build doesn't know shows its name or the id. */
-fun pwAtLabel(a: Account): String? {
-  val id = a.pwAt?.takeIf { it.isNotBlank() } ?: return null
-  if (id == PW_OTHER) return a.pwAtName?.trim()?.takeIf { it.isNotEmpty() } ?: "其他"
-  return PW_MANAGERS.firstOrNull { it.id == id }?.name ?: a.pwAtName?.trim()?.takeIf { it.isNotEmpty() } ?: id
 }
 
 @Serializable
@@ -425,8 +399,6 @@ fun decodeAtlas(text: String): AtlasData {
     if (x.demo == false) x = x.copy(demo = null)
     if (x.handle != null && x.handle!!.isEmpty()) x = x.copy(handle = null)
     if (x.icon != null && x.icon!!.isBlank()) x = x.copy(icon = null)
-    if (x.pwAt != null && x.pwAt!!.isBlank()) x = x.copy(pwAt = null, pwAtName = null)
-    if (x.pwAtName != null && x.pwAtName!!.isBlank()) x = x.copy(pwAtName = null)
     x
   })
 }

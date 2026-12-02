@@ -330,8 +330,6 @@ struct AccountForm: View {
   @State private var handle: String
   @State private var notes: String
   @State private var ids: [String]
-  @State private var pwAt: String               // 密码存在哪: "" = 未设置
-  @State private var pwAtName: String
   @State private var icon: String?
   @State private var art: String? = nil          // App Store artwork shown while its icon downloads
   @State private var iconJob = 0                 // newest icon change wins over a slower download
@@ -349,7 +347,6 @@ struct AccountForm: View {
     _category = State(initialValue: existing.category); _handle = State(initialValue: existing.handle ?? "")
     _notes = State(initialValue: existing.notes); _ids = State(initialValue: existing.identityIds)
     _icon = State(initialValue: existing.icon)
-    _pwAt = State(initialValue: existing.pwAt ?? ""); _pwAtName = State(initialValue: existing.pwAtName ?? "")
   }
 
   var query: String { typed && nameFocused ? name.trimmingCharacters(in: .whitespaces) : "" }
@@ -410,17 +407,6 @@ struct AccountForm: View {
         Section {
           IdentityPicks(selected: $ids)
         } header: { Text("怎么登录 / 用哪个身份") } footer: { Text("可以多选：比如用邮箱注册、再绑了手机号，或者用微信、QQ 登录。") }
-        // 密码存在哪: only which password manager holds it — the app never records the password
-        Section {
-          Picker("密码管理器", selection: $pwAt) {
-            Text("未设置").tag("")
-            ForEach(PwManager.all) { Text($0.name).tag($0.id) }
-            Text("其他（自定义名称）").tag(PwManager.other)
-            // an id from a newer client stays selectable as it is
-            if !pwAt.isEmpty, pwAt != PwManager.other, !PwManager.all.contains(where: { $0.id == pwAt }) { Text(pwAtName.isEmpty ? pwAt : pwAtName).tag(pwAt) }
-          }
-          if pwAt == PwManager.other { TextField("名称，例如 Enpass、LastPass", text: $pwAtName) }
-        } header: { Text("密码存在哪") } footer: { Text("只记密码存在哪个密码管理器里，不记录密码本身。") }
         Section("备注") { TextField("两步验证、找回方式…", text: $notes, axis: .vertical).lineLimit(2...6) }
       }
       .animation(Motion.snappy, value: presetHits.count + storeHits.count)
@@ -459,10 +445,6 @@ struct AccountForm: View {
                 let h = handle.trimmingCharacters(in: .whitespaces); s.accounts[k].handle = h.isEmpty ? nil : h
                 s.accounts[k].identityIds = ids
                 s.accounts[k].icon = icon
-                s.accounts[k].pwAt = pwAt.isEmpty ? nil : pwAt
-                // a name only for 其他 (and an id this build doesn't know, whose name it keeps)
-                let pn = pwAtName.trimmingCharacters(in: .whitespaces)
-                s.accounts[k].pwAtName = !pwAt.isEmpty && !PwManager.all.contains(where: { $0.id == pwAt }) && !pn.isEmpty ? pn : nil
                 s.accounts[k].demo = nil   // edited by the user: a sample app becomes theirs
               }
             }
