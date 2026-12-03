@@ -228,7 +228,7 @@ object Store {
     if (toast == null) flushPw()
   }
   fun flushPw() {
-    if (!::prefs.isInitialized) return
+    if (!ready) return
     val ids = pwPending.ifEmpty { prefs.getStringSet("atlas.pwPending", emptySet())?.toList() ?: emptyList() }
     pwPending = emptyList(); pwPendingToast = null
     prefs.edit().remove("atlas.pwPending").apply()

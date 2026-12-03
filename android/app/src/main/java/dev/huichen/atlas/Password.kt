@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -377,7 +378,7 @@ fun PwBatchSheet(ids: List<String>) {
           a.handle?.let { T(Store.handleText(it), 13f, color = pal.secondary, lines = 1) }
         }
         if (done) {
-          Icon(androidx.compose.material.icons.Icons.Filled.CheckCircle, null, Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color(0xFF30D158))
+          Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color(0xFF30D158))
           Spacer(Modifier.width(4.dp)); T("已保存", 14f, FontWeight.SemiBold, androidx.compose.ui.graphics.Color(0xFF30D158))
         } else {
           Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp), tint = pal.accent)
