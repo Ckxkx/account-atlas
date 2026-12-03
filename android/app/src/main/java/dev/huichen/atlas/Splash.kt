@@ -29,14 +29,21 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** 启动画面「星图点亮」: the system splash (icon on the page colour) hands over to this overlay at the same
  *  size and place; thin constellation lines and small stars draw outward from the icon while it settles
  *  (0.92 → 1, soft glow), then everything fades into the first screen. ≤ 1.2 s, a tap skips it.
  *  Not shown with the 应用锁 on (the lock screen comes first), with animations turned off, or for the CI
- *  screenshot launches; dialogs (更新, 合并, 上次意外退出) wait until it is gone. */
+ *  screenshot launches; dialogs (更新, 合并, 上次意外退出) wait until it is gone.
+ *  星轨 icon: 「星轨划过」 instead — three orbits tilted like the icon's sweep around it, comet heads with fading
+ *  tails that leave their small stars lit, same timing and rules. */
 object Splash {
   var on by mutableStateOf(false)
+  /** 星轨 is the current App 图标 (AppIcon): the 「星轨划过」 variant, else 「星图点亮」. Its system launch screen
+   *  already shows the matching icon (StarActivity's theme), so both overlays start with the icon in place. */
+  var star = false
 
   /** animations off in 开发者选项 / 无障碍 (remove animations) */
   fun reduceMotion(ctx: Context): Boolean =
@@ -54,6 +61,17 @@ object Splash {
   )
   /** a few loose stars that just fade in */
   val loose: List<Offset> = listOf(Offset(0.25f, -1.25f), Offset(-0.3f, 1.2f), Offset(1.25f, -0.2f), Offset(-1.25f, 0.2f))
+  /** 星轨: orbits around the icon (icon sizes, start / star angles in degrees), tilted -30° like the orbit on
+   *  the icon; each sweeps 220° as a comet head with a fading tail and lights its stars (same as Splash.swift) */
+  class Orbit(val rx: Float, val start: Float, val stars: List<Float>)
+  val orbits = listOf(Orbit(0.80f, 200f, listOf(80f, 170f)), Orbit(1.10f, 20f, listOf(60f, 140f, 215f)), Orbit(1.42f, 120f, listOf(100f, 190f)))
+  const val ORBIT_RATIO = 0.36f; const val ORBIT_TILT = -30f; const val SWEEP = 220f; const val TAIL = 130f
+  fun orbitProgress(k: Int, t: Float): Float { val q = ((t - k * 0.08f) / 0.8f).coerceIn(0f, 1f); return 1 - (1 - q) * (1 - q) }
+  fun orbitPoint(o: Orbit, a: Float, c: Offset, u: Float): Offset {
+    val r = Math.toRadians(a.toDouble()); val tl = Math.toRadians(ORBIT_TILT.toDouble())
+    val x = cos(r) * o.rx * u; val y = sin(r) * o.rx * ORBIT_RATIO * u
+    return Offset(c.x + (x * cos(tl) - y * sin(tl)).toFloat(), c.y + (x * sin(tl) + y * cos(tl)).toFloat())
+  }
   /** star colours taken from the icon */
   val tints = listOf(Color(0xFFFF6B7A), Color(0xFF4A5BFF), Color(0xFFFF9A3C), Color(0xFF5AA2FF))
 }
@@ -79,9 +97,41 @@ fun LaunchSplash() {
       val c = Offset(size.width / 2, size.height / 2)
       val u = Splash.ICON_DP.dp.toPx()
       val t = draw.value
-      // soft glow behind the icon
-      drawCircle(Brush.radialGradient(listOf(Color(0xFFFF8A5C).copy(alpha = 0.30f * t), Color(0xFF5A6BFF).copy(alpha = 0.12f * t), Color.Transparent),
+      // soft glow behind the icon (星轨: the icon's black and white with a faint cool glow)
+      if (Splash.star) drawCircle(Brush.radialGradient(listOf(Color(0xFF9EB3FF).copy(alpha = (if (dark) 0.22f else 0.30f) * t), Color(0xFF9EB3FF).copy(alpha = 0.08f * t), Color.Transparent),
         center = c, radius = u * 1.15f), radius = u * 1.15f, center = c)
+      else drawCircle(Brush.radialGradient(listOf(Color(0xFFFF8A5C).copy(alpha = 0.30f * t), Color(0xFF5A6BFF).copy(alpha = 0.12f * t), Color.Transparent),
+        center = c, radius = u * 1.15f), radius = u * 1.15f, center = c)
+      if (Splash.star) {
+        val trail = if (dark) Color.White.copy(alpha = 0.8f) else Color(0xFF1C1C1E).copy(alpha = 0.7f)
+        val head = if (dark) Color.White else Color(0xFF1C1C1E)
+        Splash.orbits.forEachIndexed { k, o ->
+          val q = Splash.orbitProgress(k, t)
+          if (q <= 0f) return@forEachIndexed
+          val done = Splash.SWEEP * q; val h = o.start + done; val len = minOf(Splash.TAIL, done)
+          val n = 32
+          for (i in 0 until n) {
+            val f0 = i.toFloat() / n; val f1 = (i + 1f) / n
+            drawLine(trail.copy(alpha = trail.alpha * f1 * f1 * 0.9f), Splash.orbitPoint(o, h - len * (1 - f0), c, u),
+              Splash.orbitPoint(o, h - len * (1 - f1), c, u), (0.6f + 1.0f * f1).dp.toPx(), StrokeCap.Round)
+          }
+          o.stars.forEach { a ->
+            if (done >= a) {
+              val on = ((done - a) / 25f).coerceAtMost(1f); val p = Splash.orbitPoint(o, o.start + a, c, u); val r = 2.2.dp.toPx() * on
+              drawCircle(head.copy(alpha = 0.18f), radius = r * 2.2f, center = p)
+              drawCircle(head, radius = r, center = p)
+            }
+          }
+          val hp = Splash.orbitPoint(o, h, c, u); val fh = 1f - (q - 0.85f).coerceAtLeast(0f) / 0.15f * 0.6f
+          drawCircle(head.copy(alpha = 0.22f * fh), radius = 6.dp.toPx(), center = hp)
+          drawCircle(head.copy(alpha = fh), radius = 2.6.dp.toPx(), center = hp)
+        }
+        Splash.loose.forEachIndexed { k, p ->
+          val on = ((t - 0.4f - k * 0.08f) / 0.3f).coerceIn(0f, 1f)
+          if (on > 0f) drawCircle(trail.copy(alpha = trail.alpha * on), radius = 1.6.dp.toPx() * on, center = c + p * (u * 1.05f))
+        }
+        return@Canvas
+      }
       val line = 1.dp.toPx(); val dot = 2.4.dp.toPx()
       Splash.chains.forEachIndexed { k, pts ->
         // each chain starts a little after the one before and draws its segments in turn
@@ -110,6 +160,6 @@ fun LaunchSplash() {
       }
     }
     val s = 0.92f + 0.08f * draw.value
-    Image(painterResource(R.drawable.atlas_rounded_icon), null, Modifier.size(Splash.ICON_DP.dp).graphicsLayer { scaleX = s; scaleY = s })
+    Image(painterResource(if (Splash.star) R.drawable.atlas_rounded_icon_star else R.drawable.atlas_rounded_icon), null, Modifier.size(Splash.ICON_DP.dp).graphicsLayer { scaleX = s; scaleY = s })
   }
 }

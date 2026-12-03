@@ -89,7 +89,7 @@ import androidx.compose.runtime.withFrameNanos
 import kotlin.math.hypot
 import kotlin.math.max
 
-class MainActivity : FragmentActivity() {
+open class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // 启动画面: the system splash (Theme.Atlas.Starting) goes as soon as the first frame is drawn; that frame
@@ -127,6 +127,7 @@ class MainActivity : FragmentActivity() {
     }
     // the overlay only on a real cold start: not with the 应用锁 on (lock screen first), not with animations off,
     // not for the CI screenshot launches, not when the activity is recreated
+    Splash.star = AppIcon.current(this) == "star"
     Splash.on = savedInstanceState == null && !AppLock.enabled && !Splash.reduceMotion(this) &&
       intent?.hasExtra("atlasRoute") != true && intent?.hasExtra("atlasTab") != true && intent?.hasExtra("atlasTheme") != true
     enableEdgeToEdge(SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
@@ -449,3 +450,7 @@ fun ToastView(modifier: Modifier) {
     }
   }
 }
+
+/** 星轨 icon: the same app, launched by the .LauncherStar alias, with the 星轨 artwork on its system launch screen
+ *  (Theme.Atlas.Starting.Star in the manifest); an activity-alias cannot carry its own splash theme. */
+class StarActivity : MainActivity()
