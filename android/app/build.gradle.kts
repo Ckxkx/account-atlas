@@ -160,8 +160,8 @@ abstract class GenLauncherIcons : DefaultTask() {
     }
     // the icon as a rounded square (same artwork, launcher-like corners): home-screen widget + its preview,
     // and the launch screen (the system masks that one with a 192dp circle, so it sits at 128dp in a 288dp box)
-    fun rounded(n: Int): BufferedImage {
-      val art = scaled(src, n)
+    fun rounded(n: Int, img: BufferedImage = src): BufferedImage {
+      val art = scaled(img, n)
       val o = BufferedImage(n, n, BufferedImage.TYPE_INT_ARGB)
       val g = o.createGraphics()
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
@@ -172,11 +172,13 @@ abstract class GenLauncherIcons : DefaultTask() {
     }
     val nodpi = root.resolve("drawable-nodpi"); nodpi.mkdirs()
     ImageIO.write(rounded(512), "png", nodpi.resolve("atlas_rounded_icon.png"))
-    run {
+    // 星轨 versions for its launch screen (StarActivity's theme) and the 「星轨划过」 overlay
+    ImageIO.write(rounded(512, star), "png", nodpi.resolve("atlas_rounded_icon_star.png"))
+    for ((img, name) in listOf(src to "atlas_splash_icon", star to "atlas_splash_icon_star")) {
       val box = 864; val n = 384   // 288dp : 128dp
       val o = BufferedImage(box, box, BufferedImage.TYPE_INT_ARGB)
-      val g = o.createGraphics(); g.drawImage(rounded(n), (box - n) / 2, (box - n) / 2, null); g.dispose()
-      ImageIO.write(o, "png", nodpi.resolve("atlas_splash_icon.png"))
+      val g = o.createGraphics(); g.drawImage(rounded(n, img), (box - n) / 2, (box - n) / 2, null); g.dispose()
+      ImageIO.write(o, "png", nodpi.resolve("$name.png"))
     }
     val any = root.resolve("mipmap-anydpi-v26"); any.mkdirs()
     val xml = """<?xml version="1.0" encoding="utf-8"?>

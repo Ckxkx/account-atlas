@@ -19,6 +19,13 @@
       android:theme="@style/Theme.Atlas.Starting"
       android:windowSoftInputMode="adjustResize"
       android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
+    <!-- 星轨 icon: MainActivity with the 星轨 launch screen (Theme.Atlas.Starting.Star), launched by .LauncherStar -->
+    <activity
+      android:name=".StarActivity"
+      android:exported="true"
+      android:theme="@style/Theme.Atlas.Starting.Star"
+      android:windowSoftInputMode="adjustResize"
+      android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|uiMode" />
     <!-- 2.7 可更换图标: the launcher entry is one of these two aliases; AppIcon.set enables one and disables the other -->
     <activity-alias
       android:name=".LauncherDefault"
@@ -34,7 +41,7 @@
     </activity-alias>
     <activity-alias
       android:name=".LauncherStar"
-      android:targetActivity=".MainActivity"
+      android:targetActivity=".StarActivity"
       android:exported="true"
       android:enabled="false"
       android:icon="@mipmap/ic_launcher_star"

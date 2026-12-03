@@ -11,4 +11,9 @@
     <item name="windowSplashScreenAnimatedIcon">@drawable/atlas_splash_icon</item>
     <item name="postSplashScreenTheme">@style/Theme.Atlas</item>
   </style>
+  <!-- 星轨 icon: the same launch screen with the 星轨 artwork, for StarActivity (the LauncherStar alias's target;
+       an activity-alias cannot carry its own theme), then the 「星轨划过」 overlay -->
+  <style name="Theme.Atlas.Starting.Star">
+    <item name="windowSplashScreenAnimatedIcon">@drawable/atlas_splash_icon_star</item>
+  </style>
 </resources>

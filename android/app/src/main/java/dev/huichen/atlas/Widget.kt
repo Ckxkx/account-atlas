@@ -28,7 +28,8 @@ class AtlasWidget : AppWidgetProvider() {
 
     private fun open(ctx: Context): PendingIntent {
       // the same launch as the home-screen icon: back to the running app, or a fresh start
-      val i = Intent(ctx, MainActivity::class.java).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+      // through the enabled launcher alias, so the launch screen shows the chosen App 图标 (默认 / 星轨)
+      val i = Intent().setComponent(AppIcon.launcher(ctx)).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
       return PendingIntent.getActivity(ctx, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     }
@@ -37,6 +38,12 @@ class AtlasWidget : AppWidgetProvider() {
       RemoteViews(ctx.packageName, if (named) R.layout.widget_atlas_named else R.layout.widget_atlas).apply {
         setOnClickPendingIntent(R.id.widget_root, open(ctx))
       }
+
+    /** re-point every placed widget after the App 图标 changed */
+    fun refreshAll(ctx: Context) {
+      val mgr = AppWidgetManager.getInstance(ctx)
+      runCatching { mgr.getAppWidgetIds(android.content.ComponentName(ctx, AtlasWidget::class.java)).forEach { draw(ctx, mgr, it, mgr.getAppWidgetOptions(it)) } }
+    }
 
     fun draw(ctx: Context, mgr: AppWidgetManager, id: Int, opts: Bundle?) {
       val rv = if (Build.VERSION.SDK_INT >= 31) {
