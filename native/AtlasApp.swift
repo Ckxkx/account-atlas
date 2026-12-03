@@ -70,6 +70,14 @@ struct RootView: View {
         }
         Button("跳过", role: .cancel) { store.askPassword = nil }
       } message: { Text("密码只存在这台设备上，不同步、不备份。") }
+      .alert("要存这 \(store.askPasswords?.count ?? 0) 个账号的密码吗？", isPresented: askPwsShown) {
+        Button("存密码") {
+          guard let ids = store.askPasswords else { return }
+          store.askPasswords = nil
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { store.route = .pwBatch(ids) }
+        }
+        Button("跳过", role: .cancel) { store.askPasswords = nil }
+      } message: { Text("在一个列表里逐个填写。密码只存在这台设备上，不同步、不备份。") }
       // 检查更新: never over the lock screen, the 操作演示, a sheet or the merge question
       .updateAlert(updateOK)
       .onAppear { appear() }
@@ -83,6 +91,11 @@ struct RootView: View {
   private var askPwShown: Binding<Bool> {
     Binding(get: { store.askPassword != nil && store.route == nil && store.tourStep == nil && !splashOn },
             set: { if !$0 { store.askPassword = nil } })
+  }
+
+  private var askPwsShown: Binding<Bool> {
+    Binding(get: { store.askPasswords != nil && store.route == nil && store.tourStep == nil && !splashOn },
+            set: { if !$0 { store.askPasswords = nil } })
   }
 
   private var tabSelection: Binding<Int> { Binding(get: { tab }, set: { t in dir = t >= tab ? 1 : -1; tab = t }) }
@@ -194,6 +207,7 @@ struct SheetHost: View {
     switch route {
     case .identity(let id): IdentityDetail(id: id)
     case .account(let id): AccountDetail(id: id)
+    case .pwBatch(let ids): PwBatchSheet(ids: ids)
     case .newIdentity(let t): IdentityForm(existing: nil, type: t, defaultColor: COLORS[store.data.identities.count % COLORS.count])
     case .editIdentity(let id): IdentityForm(existing: store.identity(id), type: "email", defaultColor: COLORS[0])
     case .editAccount(let id): AccountFormHost(id: id)

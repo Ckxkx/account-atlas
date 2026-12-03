@@ -94,7 +94,7 @@ fun TopButtons() {
       // + asks what to add: an identity (email / phone / Apple ID…) or a site / App; the 操作演示 still goes straight to the picker
       RoundButton(Modifier.tourAnchor("add"), onClick = { if (Tour.step == "add") Store.push(Route.Picker(Store.active?.id)) else menu = true }, onLongClick = { menu = true }) { Icon(Icons.Filled.Add, "添加", Modifier.size(22.dp), tint = pal.accent) }
       DropdownMenu(menu, { menu = false }) {
-        DropdownMenuItem({ androidx.compose.material3.Text("添加身份") }, { menu = false; Store.push(Route.NewIdentity("email")) }, leadingIcon = { Icon(Icons.Outlined.Badge, null) })
+        DropdownMenuItem({ androidx.compose.material3.Text("添加身份") }, { menu = false; Store.push(Route.NewIdentity(Store.kind)) }, leadingIcon = { Icon(Icons.Outlined.Badge, null) })
         DropdownMenuItem({ androidx.compose.material3.Text("添加网站或 App") }, { menu = false; Store.push(Route.Picker(Store.active?.id)) }, leadingIcon = { Icon(Icons.Outlined.Apps, null) })
       }
     }

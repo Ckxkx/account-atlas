@@ -798,7 +798,13 @@
 
   function renderSites() {
     const v = $('#siteList');
-    if (!state.accounts.length) { v.innerHTML = `<div class="empty"><h3>还没有网站</h3><p>记下一个网站或 App，选上它用的是哪个邮箱、哪个手机号。</p><button class="btn-filled" data-new="account">添加网站或 App</button></div>`; $('#filters').innerHTML = ''; return; }
+    if (!state.accounts.length) {
+      // no identity yet: nothing to pick in the picker, so the identity comes first
+      v.innerHTML = state.identities.length
+        ? `<div class="empty"><h3>还没有网站</h3><p>记下一个网站或 App，选上它用的是哪个邮箱、哪个手机号。</p><button class="btn-filled" data-new="account">添加网站或 App</button></div>`
+        : `<div class="empty"><h3>还没有网站</h3><p>先添加一个邮箱或手机号，再记下用它注册的网站与 App。</p><button class="btn-filled" data-new="identity" data-type="${ui.kind}">添加身份</button><button class="btn-link" data-new="account">添加网站或 App</button></div>`;
+      $('#filters').innerHTML = ''; return;
+    }
     const counts = {};
     state.accounts.forEach(a => counts[a.category] = (counts[a.category] || 0) + 1);
     const cats = catList().filter(c => counts[c]);
@@ -1988,13 +1994,16 @@
     if (!e.target.closest('#menu,#menuBtn')) menu.classList.remove('open');
     const addMenu = $('#addMenu');
     if (!e.target.closest('#addMenu,#addBtn')) addMenu.classList.remove('open');
+    if (!e.target.closest('#ctxMenu')) closeCtx();
     const t = e.target.closest('button,a,[data-account],[data-identity]'); if (!t) return;
     const d = t.dataset;
+    if (d.ctxCopy) { closeCtx(); const a = accById(d.ctxCopy); if (a?.handle) navigator.clipboard.writeText(a.handle).then(() => toast('已复制账号名'), () => toast('复制失败')); return; }
+    if (t.closest('#ctxMenu')) closeCtx();
     if (t.classList.contains('round')) tapFx(t);
     if (t.id === 'menuBtn') { addMenu.classList.remove('open'); return menu.classList.toggle('open'); }
     // + asks what to add (identity or site / App); the 操作演示 still goes straight to the picker
-    if (t.id === 'addBtn') { menu.classList.remove('open'); if (!tourOn()) return addMenu.classList.toggle('open'); return setTimeout(() => pickApps(ui.tab === 'home' ? cur()?.id : null), calm() ? 0 : 110); }
-    if (d.add) { addMenu.classList.remove('open'); return d.add === 'identity' ? identityForm(null, 'email') : pickApps(ui.tab === 'home' ? cur()?.id : null); }
+    if (t.id === 'addBtn') { menu.classList.remove('open'); if (!tourOn()) { placeAddMenu(); return addMenu.classList.toggle('open'); } return setTimeout(() => pickApps(ui.tab === 'home' ? cur()?.id : null), calm() ? 0 : 110); }
+    if (d.add) { addMenu.classList.remove('open'); return d.add === 'identity' ? identityForm(null, ui.kind) : pickApps(ui.tab === 'home' ? cur()?.id : null); }
     if (d.kind) return switchKind(d.kind);
     if (t.id === 'gridAdd') return pickApps(cur()?.id);
     if (t.id === 'openSearch') return setTimeout(openSpot, calm() ? 0 : 110);
@@ -2090,6 +2099,32 @@
     if (rafTop) return;
     rafTop = requestAnimationFrame(() => { rafTop = 0; const on = scrollY > 30; if (on !== topOn) top.classList.toggle('scrolled', topOn = on); });
   }, { passive: true });
+  // the + popover hangs off the + button itself (wherever the header puts it), also after a resize or scroll
+  function placeAddMenu() {
+    const m = $('#addMenu'), b = $('#addBtn'); if (!m || !b) return;
+    const r = b.getBoundingClientRect();
+    m.style.position = 'fixed';
+    m.style.top = `${Math.round(r.bottom + 8)}px`;
+    m.style.right = `${Math.max(8, Math.round(document.documentElement.clientWidth - r.right))}px`;
+  }
+  addEventListener('resize', () => { if ($('#addMenu').classList.contains('open')) placeAddMenu(); closeCtx(); });
+  addEventListener('scroll', () => { if ($('#addMenu').classList.contains('open')) placeAddMenu(); closeCtx(); }, { passive: true });
+
+  // 全部 App rows: right-click / long-press for 复制账号名 / 编辑 / 删除 (删除 asks first and keeps 撤销)
+  function closeCtx() { const m = $('#ctxMenu'); if (m) m.classList.remove('open'); }
+  document.addEventListener('contextmenu', e => {
+    const row = e.target.closest('#siteList .reel[data-account]'); if (!row) return;
+    const a = accById(row.dataset.account); if (!a) return;
+    e.preventDefault();
+    let m = $('#ctxMenu');
+    if (!m) { m = document.createElement('div'); m.className = 'menu ctx-menu'; m.id = 'ctxMenu'; m.setAttribute('role', 'menu'); document.body.appendChild(m); }
+    m.innerHTML = (a.handle ? `<button data-ctx-copy="${a.id}">复制账号名</button>` : '') +
+      `<button data-edit-account="${a.id}">编辑</button><button class="destructive" data-del-account="${a.id}">删除</button>`;
+    const w = 200, h = m.children.length * 46;
+    m.style.left = `${Math.min(e.clientX, innerWidth - w - 8)}px`;
+    m.style.top = `${Math.min(e.clientY, innerHeight - h - 8)}px`;
+    requestAnimationFrame(() => m.classList.add('open'));
+  });
   addEventListener('resize', () => { Graph.resize(); if (geo) geo.ok = false; if (!rafCF) rafCF = requestAnimationFrame(coverflow); });
 
   // ---------- relationship map: identities on the left, apps on the right, threads between ----------

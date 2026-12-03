@@ -226,10 +226,9 @@ struct AccountDetail: View {
         } message: { Text("只显示打码后的账号，复制的是完整内容，60 秒后自动清除。") }
         .confirmationDialog("删除 \(a.name)？", isPresented: $askDelete, titleVisibility: .visible) {
           Button("删除", role: .destructive) {
-            PwKeychain.delete(a.id)
-            store.mutate("已删除") { s in s.accounts.removeAll { $0.id == a.id } }; dismiss()
+            store.deleteAccounts([a.id]); dismiss()
           }
-        } message: { Text("只删除这条记录，不影响你在那个网站上的账号。" + (PwKeychain.has(a.id) ? "保存在这台设备上的密码也会一起删除，撤销也不会恢复。" : "")) }
+        } message: { Text("只删除这条记录，不影响你在那个网站上的账号。" + (PwKeychain.has(a.id) ? "保存在这台设备上的密码也会一起删除（撤销可以找回）。" : "")) }
       }
     }
   }

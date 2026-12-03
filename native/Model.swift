@@ -531,6 +531,8 @@ struct Toast: Identifiable, Equatable {
 
 enum Route: Identifiable, Equatable {
   case identity(String), account(String), newIdentity(String), editIdentity(String), editAccount(String), picker(String?), settings
+  /// 存密码 for several entries added at once
+  case pwBatch([String])
   /// 2.5: a new 微信 / QQ already bound to this email / phone
   case newBound(String)
   case share
@@ -545,6 +547,7 @@ enum Route: Identifiable, Equatable {
     case .settings: return "s"
     case .newBound(let s): return "nb" + s
     case .share: return "sh"
+    case .pwBatch(let s): return "pb" + s.joined(separator: ",")
     }
   }
 }
@@ -611,6 +614,8 @@ final class Store {
   var askPassword: String? = nil
   /// open the 添加密码 field as soon as this account's detail shows
   var pwAutoEdit: String? = nil
+  /// several entries were just added at once: offer to save their passwords (a short list)
+  var askPasswords: [String]? = nil
   var tourFirstRun = false
   var tourRects: [String: CGRect] = [:]
   /// the restore point offered in 设置 (demo | import | wipe | restore)
@@ -620,7 +625,10 @@ final class Store {
   var theme: String = UserDefaults.standard.string(forKey: "atlas.theme") ?? "dark" { didSet { UserDefaults.standard.set(theme, forKey: "atlas.theme") } }
   var activeID: String? = nil
   var route: Route? = nil
-  var toast: Toast? = nil
+  var toast: Toast? = nil {
+    // the 撤销 for a deleted entry is gone once its toast is (timed out, swiped away, tapped or replaced)
+    didSet { if !pwPending.isEmpty && oldValue?.id != toast?.id && toast?.id != pwPendingToast { flushPw() } }
+  }
   var demoFocus: String? = nil
   /// true when there was nothing saved on this device: the app starts empty and offers the sample data once
   var firstRun = false
@@ -635,6 +643,9 @@ final class Store {
   @ObservationIgnored private var seenA: [String: Account] = [:]
   @ObservationIgnored private var seenCats: [String]? = nil
   @ObservationIgnored private var undoSnap: AtlasData? = nil
+  /// deleted entries whose saved password waits until 撤销 is no longer possible (also kept on disk, so a quit app finishes it at launch)
+  @ObservationIgnored private var pwPending: [String] = []
+  @ObservationIgnored private var pwPendingToast: UUID? = nil
   private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("atlas.json")
   private let io = DispatchQueue(label: "atlas.persist", qos: .utility)
 
@@ -672,6 +683,7 @@ final class Store {
     migrate24()
     if hasReal && UserDefaults.standard.string(forKey: "atlas.merge24") != "no" { mergeAsk = dupCount24(data) }
     activeID = deck.first?.id
+    flushPw()   // a delete whose 撤销 window was cut short by quitting the app
     // decode every icon the first screens will show, off the main thread, before they're needed
     IconStore.shared.prefetch(data.accounts)
   }
@@ -728,6 +740,26 @@ final class Store {
   func undo() {
     guard let s = undoSnap else { return }
     data = s; save()
+  }
+
+  /// deletes entries with 撤销. Their saved passwords stay in the Keychain until the 撤销 can no longer happen,
+  /// then go (unless the entry came back).
+  func deleteAccounts(_ ids: [String], message: String = "已删除") {
+    flushPw()
+    let had = ids.filter { PwKeychain.has($0) }
+    mutate(message) { s in s.accounts.removeAll { ids.contains($0.id) } }
+    guard !had.isEmpty else { return }
+    pwPending = had; pwPendingToast = toast?.id
+    UserDefaults.standard.set(had, forKey: "atlas.pwPending")
+    if toast == nil { flushPw() }
+  }
+  func flushPw() {
+    let ids = pwPending.isEmpty ? (UserDefaults.standard.stringArray(forKey: "atlas.pwPending") ?? []) : pwPending
+    pwPending = []; pwPendingToast = nil
+    UserDefaults.standard.removeObject(forKey: "atlas.pwPending")
+    guard !ids.isEmpty else { return }
+    let live = Set((sandbox ? (realSnap?.accounts ?? data.accounts) : data.accounts).map(\.id))
+    for id in ids where !live.contains(id) { PwKeychain.delete(id) }
   }
 
   private static func plain(_ x: Identity) -> Identity { var y = x; y.updatedAt = nil; return y }

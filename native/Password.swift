@@ -126,7 +126,7 @@ struct PasswordSection: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
-      Text("只存在这台设备的钥匙串里，查看要验证\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "或")锁屏密码；不同步、不备份、不导出。")
+      Text("仅存本机，用\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "/")锁屏密码解锁查看")
         .font(.system(size: 12)).foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 6)
     }
@@ -142,15 +142,12 @@ struct PasswordSection: View {
     .onChange(of: phase) { _, p in if p != .active { shown = nil } }
     .onDisappear { shown = nil }
     .sensoryFeedback(.success, trigger: copied)
-    .alert(has ? "修改密码" : "添加密码", isPresented: $editing) {
-      SecureField("密码", text: $draft)
-      Button("保存") {
-        let p = draft; draft = ""
-        guard !p.isEmpty else { return }
-        if let e = PwKeychain.save(accountId, p) { store.show(e) } else { store.show(has ? "已修改密码" : "已保存密码"); has = true }
+    .sheet(isPresented: $editing) {
+      PwEntrySheet(title: has ? "修改密码" : "添加密码") { p in
+        if let e = PwKeychain.save(accountId, p) { store.show(e); return false }
+        store.show(has ? "已修改密码" : "已保存密码"); has = true; return true
       }
-      Button("取消", role: .cancel) { draft = "" }
-    } message: { Text("只存在这台设备的钥匙串里，不同步、不备份。") }
+    }
     .confirmationDialog("删除这个密码？", isPresented: $askDelete, titleVisibility: .visible) {
       Button("删除", role: .destructive) { PwKeychain.delete(accountId); shown = nil; has = PwKeychain.has(accountId); store.show("已删除密码") }
     } message: { Text("只删除保存在这台设备上的密码，不影响你在那个网站上的账号。") }
@@ -168,3 +165,112 @@ struct PasswordSection: View {
     }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel(label)
   }
 }
+
+/// 添加 / 修改密码: a small sheet (an alert can't hold a show / hide toggle). The text lives in this view only.
+struct PwEntrySheet: View {
+  let title: String
+  var subtitle: String? = nil
+  /// true = saved (the sheet closes)
+  let onSave: (String) -> Bool
+  @Environment(\.dismiss) private var dismiss
+  @Environment(\.scenePhase) private var phase
+  @State private var text = ""
+  @State private var visible = false
+  @FocusState private var focus: Bool
+
+  var body: some View {
+    NavigationStack {
+      VStack(alignment: .leading, spacing: 8) {
+        if let subtitle { Text(subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1) }
+        HStack(spacing: 6) {
+          Group {
+            if visible { TextField("密码", text: $text) } else { SecureField("密码", text: $text) }
+          }
+          .font(visible ? .system(size: 17, design: .monospaced) : .system(size: 17))
+          .textInputAutocapitalization(.never).autocorrectionDisabled()
+          .focused($focus).submitLabel(.done).onSubmit(save)
+          Button { visible.toggle(); focus = true } label: {
+            Image(systemName: visible ? "eye.slash" : "eye").font(.system(size: 17, weight: .medium))
+              .frame(width: 36, height: 36).contentShape(Rectangle())
+          }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel(visible ? "隐藏密码" : "显示密码")
+        }
+        .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
+        .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        Text("只存在这台设备的钥匙串里，不同步、不备份。").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 4)
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 20).padding(.top, 8)
+      .navigationTitle(title).navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { text = ""; dismiss() } }
+        ToolbarItem(placement: .confirmationAction) { Button("保存") { save() }.bold().disabled(text.isEmpty) }
+      }
+    }
+    .presentationDetents([.height(subtitle == nil ? 210 : 236)])
+    .presentationDragIndicator(.visible)
+    .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focus = true } }
+    // shown text is hidden again before the app-switcher snapshot
+    .onChange(of: phase) { _, p in if p != .active { visible = false } }
+    .onDisappear { text = ""; visible = false }
+  }
+
+  private func save() {
+    let p = text
+    guard !p.isEmpty else { return }
+    if onSave(p) { text = ""; dismiss() }
+  }
+}
+
+/// 存密码 for several entries added at once: the new entries in a short list, each with 添加密码.
+struct PwBatchSheet: View {
+  @Environment(Store.self) var store
+  @Environment(\.dismiss) private var dismiss
+  let ids: [String]
+  @State private var saved = Set<String>()
+  @State private var editing: String? = nil
+
+  var body: some View {
+    let list = ids.compactMap { store.account($0) }
+    NavigationStack {
+      ScrollView {
+        VStack(spacing: 8) {
+          ForEach(list) { a in
+            let done = saved.contains(a.id)
+            Button { if !done { editing = a.id } } label: {
+              HStack(spacing: 12) {
+                AppIcon(name: a.name, domain: a.domain, icon: a.icon, size: 40)
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(a.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
+                  if let h = a.handle { Text(store.handleText(h)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: 6)
+                if done { Label("已保存", systemImage: "checkmark.circle.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.green) }
+                else { Label("添加密码", systemImage: "lock").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor) }
+              }
+              .padding(.horizontal, 12).padding(.vertical, 10)
+              .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+              .contentShape(Rectangle())
+            }.buttonStyle(PressStyle(scale: 0.98)).disabled(done)
+          }
+          Text("密码只存在这台设备的钥匙串里，不同步、不备份。不想存的可以跳过。").font(.system(size: 12)).foregroundStyle(.tertiary)
+            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
+        }.padding(.horizontal, 16).padding(.top, 8)
+      }
+      .navigationTitle("存密码").navigationBarTitleDisplayMode(.inline)
+      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } }
+    }
+    .onAppear { saved = Set(ids.filter { PwKeychain.has($0) }) }
+    .sheet(item: Binding(get: { editing.map(PwTarget.init) }, set: { editing = $0?.id })) { t in
+      PwEntrySheet(title: "添加密码", subtitle: store.account(t.id)?.name) { p in
+        if let e = PwKeychain.save(t.id, p) { store.show(e); return false }
+        saved.insert(t.id); store.show("已保存密码")
+        // walk on to the next entry without a password
+        let next = list.first { !saved.contains($0.id) && $0.id != t.id }?.id
+        if let next { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { editing = next } }
+        return true
+      }
+    }
+  }
+}
+
+private struct PwTarget: Identifiable { let id: String }
