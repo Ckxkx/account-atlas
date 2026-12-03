@@ -2193,8 +2193,9 @@
   const Sync = (() => {
     const CONF = 'atlas.sync', FILE = 'atlas.enc.json', DESC = '账号星图 · 加密数据（只有同步密码能解开）';
     const enc = new TextEncoder(), dec = new TextDecoder();
-    const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
-    const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+    // chunked like BackupCrypto: spreading a large buffer into fromCharCode overflows the call stack
+    const b64 = buf => { const u = new Uint8Array(buf); let s = ''; for (let k = 0; k < u.length; k += 0x8000) s += String.fromCharCode(...u.subarray(k, k + 0x8000)); return btoa(s); };
+    const unb64 = s => Uint8Array.from(atob(String(s).trim()), c => c.charCodeAt(0));
     let conf = (() => { try { return JSON.parse(localStorage.getItem(CONF)); } catch { return null; } })();
     let key = null, timer = null, busy = false, again = false;
     const status = { state: conf ? 'idle' : 'off', at: conf?.at || 0, err: '' };
