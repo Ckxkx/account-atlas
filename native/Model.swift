@@ -607,6 +607,10 @@ final class Store {
   @ObservationIgnored private var realSnap: AtlasData? = nil
   /// 操作演示 step: add -> pick -> next -> who -> save -> map; nil = off
   var tourStep: String? = nil
+  /// a site / App was just added on its own: ask once whether to save its password on this device
+  var askPassword: String? = nil
+  /// open the 添加密码 field as soon as this account's detail shows
+  var pwAutoEdit: String? = nil
   var tourFirstRun = false
   var tourRects: [String: CGRect] = [:]
   /// the restore point offered in 设置 (demo | import | wipe | restore)

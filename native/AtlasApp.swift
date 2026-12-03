@@ -61,6 +61,15 @@ struct RootView: View {
         Button("合并") { store.mergeDuplicates() }
         Button("暂不", role: .cancel) { store.declineMerge() }
       } message: { Text("发现 \(store.mergeAsk) 个重复的身份，合并后关系图更清晰，数据不会丢。") }
+      .alert("要存这个账号的密码吗？", isPresented: askPwShown) {
+        Button("存密码") {
+          guard let id = store.askPassword else { return }
+          store.askPassword = nil
+          store.pwAutoEdit = id
+          DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { store.route = .account(id) }
+        }
+        Button("跳过", role: .cancel) { store.askPassword = nil }
+      } message: { Text("密码只存在这台设备上，不同步、不备份。") }
       // 检查更新: never over the lock screen, the 操作演示, a sheet or the merge question
       .updateAlert(updateOK)
       .onAppear { appear() }
@@ -69,6 +78,11 @@ struct RootView: View {
   private var mergeShown: Binding<Bool> {
     Binding(get: { store.mergeAsk > 0 && store.tourStep == nil && store.route == nil && !splashOn },
             set: { if !$0 && store.mergeAsk > 0 { store.declineMerge() } })
+  }
+
+  private var askPwShown: Binding<Bool> {
+    Binding(get: { store.askPassword != nil && store.route == nil && store.tourStep == nil && !splashOn },
+            set: { if !$0 { store.askPassword = nil } })
   }
 
   private var tabSelection: Binding<Int> { Binding(get: { tab }, set: { t in dir = t >= tab ? 1 : -1; tab = t }) }

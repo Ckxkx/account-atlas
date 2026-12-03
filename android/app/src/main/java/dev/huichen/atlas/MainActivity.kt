@@ -184,6 +184,15 @@ fun AtlasRoot(startTab: Int) {
             confirmButton = { androidx.compose.material3.TextButton({ Store.mergeDuplicates() }) { Text("合并") } },
             dismissButton = { androidx.compose.material3.TextButton({ Store.declineMerge() }) { Text("暂不") } })
         }
+        Store.askPassword?.let { id ->
+          if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
+            GlassAlertDialog(onDismissRequest = { Store.askPassword = null },
+              title = { Text("要存这个账号的密码吗？") },
+              text = { Text("密码只存在这台设备上，不同步、不备份。") },
+              confirmButton = { androidx.compose.material3.TextButton({ Store.askPassword = null; Store.pwAutoEdit = id; Store.push(Route.AccountR(id)) }) { Text("存密码") } },
+              dismissButton = { androidx.compose.material3.TextButton({ Store.askPassword = null }) { Text("跳过") } })
+          }
+        }
         // 检查更新: waits while the lock screen / 操作演示 is up
         UpdateDialog()
         if (!AppLock.blocking && !Splash.on) CrashLogDialog()

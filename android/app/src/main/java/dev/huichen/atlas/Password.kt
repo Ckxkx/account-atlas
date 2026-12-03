@@ -284,6 +284,8 @@ fun PasswordSection(accountId: String) {
   // hidden again as soon as the app leaves the front (also before the app-switcher thumbnail)
   LaunchedEffect(AppLock.resumed) { if (!AppLock.resumed) shown = null }
   LaunchedEffect(has) { if (!has) shown = null }
+  // 「存密码」 right after adding this entry: open the field straight away
+  LaunchedEffect(accountId) { if (Store.pwAutoEdit == accountId) { Store.pwAutoEdit = null; if (!has) editing = true } }
   // no screenshots / screen recording / app-switcher picture while it is on screen
   val secure = shown != null
   DisposableEffect(secure, act) {

@@ -71,6 +71,10 @@ object Store {
   var recovered = false; private set
   /** 2.4: how many duplicate identities wait on the one-time 合并 question (0 = don't ask) */
   var mergeAsk by mutableIntStateOf(0)
+  /** a site / App was just added on its own: ask once whether to save its password on this device */
+  var askPassword by mutableStateOf<String?>(null)
+  /** open the 添加密码 field as soon as this account's detail shows */
+  var pwAutoEdit: String? = null
 
   /** Accounts saved before 2.3.1 with no icon of their own and no bundled one (王者荣耀, 金铲铲之战 …) were
    *  drawn with a parent site's logo or a tiny favicon. Look each name up on the App Store once and keep
