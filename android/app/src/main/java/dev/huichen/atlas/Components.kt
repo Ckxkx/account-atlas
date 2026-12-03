@@ -449,11 +449,11 @@ fun IdentityCaps(ids: List<String>) {
 }
 
 @Composable
-fun ReelRow(a: Account, meta: String? = null, onClick: () -> Unit) {
+fun ReelRow(a: Account, meta: String? = null, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
   val b = brandColor(a.name, a.domain)
   val shape = RoundedCornerShape(18.dp)
   Row(
-    Modifier.fillMaxWidth().press(0.98f, onClick = onClick).clip(shape).background(pal.glass).background(b.copy(alpha = 0.14f))
+    Modifier.fillMaxWidth().press(0.98f, onLongClick = onLongClick, onClick = onClick).clip(shape).background(pal.glass).background(b.copy(alpha = 0.14f))
       .padding(horizontal = 12.dp, vertical = 10.dp),
     verticalAlignment = Alignment.CenterVertically,
   ) {

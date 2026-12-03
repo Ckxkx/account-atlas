@@ -112,7 +112,7 @@ struct TopButtons: ToolbarContent {
         Button { store.route = .picker(store.active?.id) } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) }
       } else {
         Menu {
-          Button { store.route = .newIdentity("email") } label: { Label("添加身份", systemImage: "person.crop.rectangle") }
+          Button { store.route = .newIdentity(store.kind) } label: { Label("添加身份", systemImage: "person.crop.rectangle") }
           Button { store.route = .picker(store.active?.id) } label: { Label("添加网站或 App", systemImage: "square.grid.2x2") }
         } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) }
       }

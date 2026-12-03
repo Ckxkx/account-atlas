@@ -945,10 +945,15 @@ struct PickerSheet: View {
       s.accounts.append(contentsOf: made)
     }
     IconStore.shared.prefetch(made)
-    // one new entry (not the 操作演示): offer to save its password once the sheet is gone; several at once: skip
+    // one new entry (not the 操作演示): offer to save its password once the sheet is gone
     if made.count == 1 && store.tourStep == nil && !store.sandbox {
       let st = store, id = made[0].id
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { if st.route == nil { st.askPassword = id } }
+    }
+    // several at once: offer the same, as a short list of the new entries
+    if made.count > 1 && store.tourStep == nil && !store.sandbox {
+      let st = store, ids = made.map(\.id)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { if st.route == nil { st.askPasswords = ids } }
     }
     store.tourSaved()
     // App Store icons still downloading when 保存 was tapped: attach them to the new accounts when they land
