@@ -757,6 +757,8 @@ fun PickerSheet(presetIdentity: String?) {
         if (Store.account(a.id)?.icon == null) { Store.data = Store.data.copy(accounts = Store.data.accounts.map { if (it.id == a.id && it.icon == null) it.copy(icon = ic) else it }); Store.save() }
       }
     }
+    // one new entry (not the 操作演示): offer to save its password; several at once: skip
+    if (made.size == 1 && !Tour.on && !Store.sandbox) Store.askPassword = made[0].id
     Store.pop()
     Tour.saved()
   }

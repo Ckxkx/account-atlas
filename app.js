@@ -1986,11 +1986,15 @@
     if (eye) { e.preventDefault(); e.stopPropagation(); return toggleReveal(eye.dataset.eye); }
     const menu = $('#menu');
     if (!e.target.closest('#menu,#menuBtn')) menu.classList.remove('open');
+    const addMenu = $('#addMenu');
+    if (!e.target.closest('#addMenu,#addBtn')) addMenu.classList.remove('open');
     const t = e.target.closest('button,a,[data-account],[data-identity]'); if (!t) return;
     const d = t.dataset;
     if (t.classList.contains('round')) tapFx(t);
-    if (t.id === 'menuBtn') return menu.classList.toggle('open');
-    if (t.id === 'addBtn') return setTimeout(() => pickApps(ui.tab === 'home' ? cur()?.id : null), calm() ? 0 : 110);   // App first: the identity is picked (or made) in the next step
+    if (t.id === 'menuBtn') { addMenu.classList.remove('open'); return menu.classList.toggle('open'); }
+    // + asks what to add (identity or site / App); the 操作演示 still goes straight to the picker
+    if (t.id === 'addBtn') { menu.classList.remove('open'); if (!tourOn()) return addMenu.classList.toggle('open'); return setTimeout(() => pickApps(ui.tab === 'home' ? cur()?.id : null), calm() ? 0 : 110); }
+    if (d.add) { addMenu.classList.remove('open'); return d.add === 'identity' ? identityForm(null, 'email') : pickApps(ui.tab === 'home' ? cur()?.id : null); }
     if (d.kind) return switchKind(d.kind);
     if (t.id === 'gridAdd') return pickApps(cur()?.id);
     if (t.id === 'openSearch') return setTimeout(openSpot, calm() ? 0 : 110);
@@ -2063,7 +2067,7 @@
     const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSpot(); }
     else if (e.key === '/' && !typing) { e.preventDefault(); openSpot(); }
-    else if (e.key === 'Escape') { if ($('#spotLayer').classList.contains('show')) closeSpot(); else closeSheet(); $('#menu').classList.remove('open'); }
+    else if (e.key === 'Escape') { if ($('#spotLayer').classList.contains('show')) closeSpot(); else closeSheet(); $('#menu').classList.remove('open'); $('#addMenu').classList.remove('open'); }
     else if (!typing && ui.tab === 'home' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       const w = $('#wallet'), cards = $$('.wcard', w), c = cards[Math.max(0, Math.min(cards.length - 1, ui.active + (e.key === 'ArrowRight' ? 1 : -1)))];
       if (c) centerCard(w, c);

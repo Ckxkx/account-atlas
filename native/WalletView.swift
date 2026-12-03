@@ -107,13 +107,15 @@ struct TopButtons: ToolbarContent {
           .contentTransition(.symbolEffect(.replace.downUp))
           .background(ThemeOrigin())
       }
-      // App first: a tap adds an app (its identity is picked, or made, in the next step); hold for the rest
-      Menu {
-        Button { store.route = .picker(store.active?.id) } label: { Label("添加网站或 App", systemImage: "square.grid.2x2") }
-        Button { store.route = .newIdentity("email") } label: { Label("添加邮箱", systemImage: "envelope") }
-        Button { store.route = .newIdentity("phone") } label: { Label("添加手机号", systemImage: "simcard") }
-        Button { store.route = .newIdentity("login") } label: { Label("添加微信、QQ 或 Facebook", systemImage: "bubble.left.and.bubble.right") }
-      } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) } primaryAction: { store.route = .picker(store.active?.id) }
+      // + asks what to add: an identity (email / phone / Apple ID…) or a site / App. The 操作演示 still goes straight to the picker.
+      if store.tourStep == "add" {
+        Button { store.route = .picker(store.active?.id) } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) }
+      } else {
+        Menu {
+          Button { store.route = .newIdentity("email") } label: { Label("添加身份", systemImage: "person.crop.rectangle") }
+          Button { store.route = .picker(store.active?.id) } label: { Label("添加网站或 App", systemImage: "square.grid.2x2") }
+        } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) }
+      }
       Button { store.route = .settings } label: { Image(systemName: "ellipsis") }
     }
   }

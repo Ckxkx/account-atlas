@@ -130,7 +130,14 @@ struct PasswordSection: View {
         .font(.system(size: 12)).foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 6)
     }
-    .onAppear { has = PwKeychain.has(accountId) }
+    .onAppear {
+      has = PwKeychain.has(accountId)
+      // 「存密码」 right after adding this entry: open the field straight away
+      if store.pwAutoEdit == accountId {
+        store.pwAutoEdit = nil
+        if !has { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { draft = ""; editing = true } }
+      }
+    }
     // hidden as soon as the app is no longer in front (before the app-switcher snapshot) or the sheet goes
     .onChange(of: phase) { _, p in if p != .active { shown = nil } }
     .onDisappear { shown = nil }

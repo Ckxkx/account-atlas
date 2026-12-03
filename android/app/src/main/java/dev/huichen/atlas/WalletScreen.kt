@@ -40,6 +40,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MoreHoriz
 import androidx.compose.material.icons.outlined.Apps
+import androidx.compose.material.icons.outlined.Badge
 import androidx.compose.material.icons.outlined.Email
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.SimCard
@@ -90,13 +91,11 @@ fun TopButtons() {
     }
     Spacer(Modifier.width(8.dp))
     Box {
-      // App first: a tap adds an app (its identity is picked, or made, in the next step); the menu has the rest
-      RoundButton(Modifier.tourAnchor("add"), onClick = { Store.push(Route.Picker(Store.active?.id)) }, onLongClick = { menu = true }) { Icon(Icons.Filled.Add, "添加", Modifier.size(22.dp), tint = pal.accent) }
+      // + asks what to add: an identity (email / phone / Apple ID…) or a site / App; the 操作演示 still goes straight to the picker
+      RoundButton(Modifier.tourAnchor("add"), onClick = { if (Tour.step == "add") Store.push(Route.Picker(Store.active?.id)) else menu = true }, onLongClick = { menu = true }) { Icon(Icons.Filled.Add, "添加", Modifier.size(22.dp), tint = pal.accent) }
       DropdownMenu(menu, { menu = false }) {
+        DropdownMenuItem({ androidx.compose.material3.Text("添加身份") }, { menu = false; Store.push(Route.NewIdentity("email")) }, leadingIcon = { Icon(Icons.Outlined.Badge, null) })
         DropdownMenuItem({ androidx.compose.material3.Text("添加网站或 App") }, { menu = false; Store.push(Route.Picker(Store.active?.id)) }, leadingIcon = { Icon(Icons.Outlined.Apps, null) })
-        DropdownMenuItem({ androidx.compose.material3.Text("添加邮箱") }, { menu = false; Store.push(Route.NewIdentity("email")) }, leadingIcon = { Icon(Icons.Outlined.Email, null) })
-        DropdownMenuItem({ androidx.compose.material3.Text("添加手机号") }, { menu = false; Store.push(Route.NewIdentity("phone")) }, leadingIcon = { Icon(Icons.Outlined.SimCard, null) })
-        DropdownMenuItem({ androidx.compose.material3.Text("添加微信、QQ 或 Facebook") }, { menu = false; Store.push(Route.NewIdentity("login")) }, leadingIcon = { Icon(Icons.Outlined.Key, null) })
       }
     }
     Spacer(Modifier.width(8.dp))
