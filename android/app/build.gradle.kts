@@ -80,7 +80,7 @@ dependencies {
   // Without it a sideloaded APK (蓝奏云, no Play cloud profiles) runs Compose interpreted / JIT for days,
   // which is what made every sheet's slide-up stutter on its first frames.
   implementation("androidx.profileinstaller:profileinstaller:1.4.1")
-  // launch screen: the system splash on every API level (static icon), then the Compose 「星图点亮」 overlay
+  // launch screen: the system splash on every API level (static icon), then the Compose 「星轨划过」 overlay
   implementation("androidx.core:core-splashscreen:1.0.1")
   testImplementation("junit:junit:4.13.2")
 }
@@ -109,16 +109,17 @@ abstract class CopyBackgrounds : DefaultTask() {
   }
 }
 
-// Launcher icon: ONE source image, android/icon-src/icon-1024.png (square, full-bleed artwork).
+// Launcher icon: ONE source image, android/icon-src/icon-star-1024.png (square, full-bleed artwork, the 星轨 logo).
 // Swap that file to change the logo; mipmaps are generated from it at build time.
 abstract class GenLauncherIcons : DefaultTask() {
   @get:InputFile abstract val source: RegularFileProperty
-  // 2.7 可更换图标: a second artwork (星轨), emitted as @mipmap/ic_launcher_star for its activity-alias
-  @get:InputFile abstract val starSource: RegularFileProperty
+  // 2.8 新 Logo: the old 星图 artwork stays selectable as 「经典」 (icon-src/icon-classic-1024.png), emitted as
+  // @mipmap/ic_launcher_classic for its activity-alias plus its own launch-screen / splash-overlay drawables
+  @get:InputFile abstract val classicSource: RegularFileProperty
   @get:OutputDirectory abstract val outputDir: DirectoryProperty
   @TaskAction fun run() {
     val src = ImageIO.read(source.get().asFile)
-    val star = ImageIO.read(starSource.get().asFile)
+    val classic = ImageIO.read(classicSource.get().asFile)
     val root = outputDir.get().asFile
     root.deleteRecursively()
     fun scaled(img: BufferedImage, n: Int): BufferedImage {
@@ -153,15 +154,14 @@ abstract class GenLauncherIcons : DefaultTask() {
     for ((d, k) in dens) {
       val dir = root.resolve("mipmap-$d"); dir.mkdirs()
       ImageIO.write(adaptive(src, k), "png", dir.resolve("ic_launcher_art.png"))
-      ImageIO.write(adaptive(star, k), "png", dir.resolve("ic_launcher_star_art.png"))
-      ImageIO.write(scaled(star, (48 * k).toInt()), "png", dir.resolve("ic_launcher_star_flat.png"))
-      // plain square for in-app use (toast) and legacy launchers
+      ImageIO.write(adaptive(classic, k), "png", dir.resolve("ic_launcher_classic_art.png"))
+      // plain square for in-app use (toast, 应用锁, 关于, 分享图) and legacy launchers: always 星轨
       ImageIO.write(scaled(src, (48 * k).toInt()), "png", dir.resolve("ic_launcher_flat.png"))
     }
     // the icon as a rounded square (same artwork, launcher-like corners): home-screen widget + its preview,
     // and the launch screen (the system masks that one with a 192dp circle, so it sits at 128dp in a 288dp box)
-    fun rounded(n: Int): BufferedImage {
-      val art = scaled(src, n)
+    fun rounded(n: Int, img: BufferedImage = src): BufferedImage {
+      val art = scaled(img, n)
       val o = BufferedImage(n, n, BufferedImage.TYPE_INT_ARGB)
       val g = o.createGraphics()
       g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
@@ -172,11 +172,13 @@ abstract class GenLauncherIcons : DefaultTask() {
     }
     val nodpi = root.resolve("drawable-nodpi"); nodpi.mkdirs()
     ImageIO.write(rounded(512), "png", nodpi.resolve("atlas_rounded_icon.png"))
-    run {
+    // 经典 versions for its launch screen (ClassicActivity's theme) and the 「星图点亮」 overlay
+    ImageIO.write(rounded(512, classic), "png", nodpi.resolve("atlas_rounded_icon_classic.png"))
+    for ((img, name) in listOf(src to "atlas_splash_icon", classic to "atlas_splash_icon_classic")) {
       val box = 864; val n = 384   // 288dp : 128dp
       val o = BufferedImage(box, box, BufferedImage.TYPE_INT_ARGB)
-      val g = o.createGraphics(); g.drawImage(rounded(n), (box - n) / 2, (box - n) / 2, null); g.dispose()
-      ImageIO.write(o, "png", nodpi.resolve("atlas_splash_icon.png"))
+      val g = o.createGraphics(); g.drawImage(rounded(n, img), (box - n) / 2, (box - n) / 2, null); g.dispose()
+      ImageIO.write(o, "png", nodpi.resolve("$name.png"))
     }
     val any = root.resolve("mipmap-anydpi-v26"); any.mkdirs()
     val xml = """<?xml version="1.0" encoding="utf-8"?>
@@ -187,9 +189,9 @@ abstract class GenLauncherIcons : DefaultTask() {
 """
     any.resolve("ic_launcher.xml").writeText(xml)
     any.resolve("ic_launcher_round.xml").writeText(xml)
-    val starXml = xml.replace("@mipmap/ic_launcher_art", "@mipmap/ic_launcher_star_art")
-    any.resolve("ic_launcher_star.xml").writeText(starXml)
-    any.resolve("ic_launcher_star_round.xml").writeText(starXml)
+    val classicXml = xml.replace("@mipmap/ic_launcher_art", "@mipmap/ic_launcher_classic_art")
+    any.resolve("ic_launcher_classic.xml").writeText(classicXml)
+    any.resolve("ic_launcher_classic_round.xml").writeText(classicXml)
   }
 }
 
@@ -200,8 +202,8 @@ val copyBackgrounds = tasks.register<CopyBackgrounds>("copyCardBackgrounds") {
   source.set(rootProject.layout.projectDirectory.dir("../backgrounds"))
 }
 val genLauncher = tasks.register<GenLauncherIcons>("genLauncherIcons") {
-  source.set(rootProject.layout.projectDirectory.file("icon-src/icon-1024.png"))
-  starSource.set(rootProject.layout.projectDirectory.file("icon-src/icon-star-1024.png"))
+  source.set(rootProject.layout.projectDirectory.file("icon-src/icon-star-1024.png"))
+  classicSource.set(rootProject.layout.projectDirectory.file("icon-src/icon-classic-1024.png"))
 }
 
 androidComponents {

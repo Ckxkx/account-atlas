@@ -43,9 +43,13 @@ struct SettingsSheet: View {
     .navigationDestination(isPresented: $exportForm) { ExportView() }
   }
 
-  @State private var appIcon: String = UIApplication.shared.alternateIconName ?? ""
+  /// 2.8 新 Logo: 星轨 is the primary AppIcon now and the old 星图 artwork is the alternate AppIconClassic (「经典」).
+  /// AppIconStar is kept in the bundle (same 星轨 artwork) for people who picked 星轨 in 2.7: iOS keeps their
+  /// alternateIconName "AppIconStar", which still shows 星轨 and counts as 星轨 here — nothing is switched for them.
+  static func iconTag(_ alt: String?) -> String { alt == "AppIconClassic" ? "AppIconClassic" : "" }
+  @State private var appIcon: String = SettingsSheet.iconTag(UIApplication.shared.alternateIconName)
   private func setAppIcon(_ name: String) {
-    guard UIApplication.shared.supportsAlternateIcons, name != (UIApplication.shared.alternateIconName ?? "") else { return }
+    guard UIApplication.shared.supportsAlternateIcons, name != Self.iconTag(UIApplication.shared.alternateIconName) else { return }
     let old = appIcon
     appIcon = name
     UIApplication.shared.setAlternateIconName(name.isEmpty ? nil : name) { err in
@@ -73,10 +77,11 @@ struct SettingsSheet: View {
         Text("浅色").tag("light")
         Text("跟随系统").tag("system")
       } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
-      // 2.7 可更换图标: 默认 = AppIcon, 星轨 = AppIconStar (both compiled by actool, see ios.yml)
+      // 2.7 可更换图标 / 2.8 新 Logo: 星轨 = AppIcon (or the 2.7 alternate AppIconStar), 经典 = AppIconClassic
+      // (all compiled by actool, see ios.yml)
       Picker(selection: Binding(get: { appIcon }, set: { setAppIcon($0) })) {
-        Text("默认").tag("")
-        Text("星轨").tag("AppIconStar")
+        Text("星轨").tag("")
+        Text("经典").tag("AppIconClassic")
       } label: { Label("App 图标", systemImage: "app.badge") }
       NavigationLink { OrderView() } label: { Label("调整卡片顺序", systemImage: "arrow.up.arrow.down") }
       NavigationLink { CategoriesView() } label: { Label("分类管理", systemImage: "folder") }
@@ -257,8 +262,8 @@ struct OrderView: View {
         ForEach(list) { i in
           HStack(spacing: 12) {
             IdentityGlyph(identity: i, size: 13).foregroundStyle(.white).frame(width: 46, height: 30)
-              .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
-              .shadow(color: Color(hex: i.color).opacity(0.35), radius: 5, y: 2)
+              .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
+              .shadow(color: Color(hex: cardTint(i)).opacity(0.35), radius: 5, y: 2)
             VStack(alignment: .leading, spacing: 1) {
               Text(store.title(i)).font(.system(size: 16, weight: .medium))
               if !i.label.isEmpty { Text(store.display(i)).font(.system(size: 13)).foregroundStyle(.secondary) }

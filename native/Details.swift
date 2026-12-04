@@ -27,6 +27,8 @@ struct IdentityDetail: View {
               Text(i.notes).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
             }
+            // 2.8: an email (or 微信 / QQ / Facebook) card can keep its own password, on this device only
+            if i.type == "email" || i.isLogin { PasswordSection(accountId: PwKeychain.identityKey(i.id)) }
             links(i)
             section((i.isLogin ? "用它登录的 " : "用它注册或绑定的 ") + "\(accs.count) 个网站与 App")
             VStack(spacing: 8) {
@@ -44,12 +46,12 @@ struct IdentityDetail: View {
           }
         }
         .background(alignment: .top) {
-          skinGradient(i.color).frame(height: 420).blur(radius: 70).opacity(0.55).ignoresSafeArea()
+          skinGradient(cardTint(i)).frame(height: 420).blur(radius: 70).opacity(0.55).ignoresSafeArea()
         }
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
         .confirmationDialog("删除 \(store.title(i))？", isPresented: $askDelete, titleVisibility: .visible) {
           Button("删除", role: .destructive) {
-            store.mutate("已删除") { s in
+            store.deleteIdentity(i.id) { s in
               s.identities.removeAll { $0.id == i.id }
               for k in s.accounts.indices { s.accounts[k].identityIds.removeAll { $0 == i.id } }
               // login cards bound to it just lose the binding
@@ -58,7 +60,7 @@ struct IdentityDetail: View {
             store.setKind(store.kind)
             dismiss()
           }
-        } message: { Text(accs.isEmpty ? "删除后可以撤销。" : "它会从 \(accs.count) 个网站与 App 的记录里移除，这些网站本身会保留。") }
+        } message: { Text((accs.isEmpty ? "删除后可以撤销。" : "它会从 \(accs.count) 个网站与 App 的记录里移除，这些网站本身会保留。") + (PwKeychain.has(PwKeychain.identityKey(i.id)) ? "保存在这台设备上的密码也会一起删除（撤销可以找回）。" : "")) }
       }
     }
   }
@@ -114,7 +116,7 @@ struct IdentityDetail: View {
   func identityRow(_ i: Identity, sub: String) -> some View {
     HStack(spacing: 12) {
       IdentityGlyph(identity: i, size: 15).foregroundStyle(.white).frame(width: 40, height: 28)
-        .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+        .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
       VStack(alignment: .leading, spacing: 2) {
         Text(store.title(i)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
         Text(sub).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
@@ -191,7 +193,7 @@ struct AccountDetail: View {
                 Button { store.route = .identity(i.id) } label: {
                   HStack(spacing: 12) {
                     IdentityGlyph(identity: i, size: 15).foregroundStyle(.white).frame(width: 40, height: 28)
-                      .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+                      .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
                     VStack(alignment: .leading, spacing: 2) {
                       Text(store.title(i)).font(.system(size: 16, weight: .semibold))
                       if !i.label.isEmpty { Text(store.display(i)).font(.system(size: 13)).foregroundStyle(.secondary) }
@@ -226,10 +228,9 @@ struct AccountDetail: View {
         } message: { Text("只显示打码后的账号，复制的是完整内容，60 秒后自动清除。") }
         .confirmationDialog("删除 \(a.name)？", isPresented: $askDelete, titleVisibility: .visible) {
           Button("删除", role: .destructive) {
-            PwKeychain.delete(a.id)
-            store.mutate("已删除") { s in s.accounts.removeAll { $0.id == a.id } }; dismiss()
+            store.deleteAccounts([a.id]); dismiss()
           }
-        } message: { Text("只删除这条记录，不影响你在那个网站上的账号。" + (PwKeychain.has(a.id) ? "保存在这台设备上的密码也会一起删除，撤销也不会恢复。" : "")) }
+        } message: { Text("只删除这条记录，不影响你在那个网站上的账号。" + (PwKeychain.has(a.id) ? "保存在这台设备上的密码也会一起删除（撤销可以找回）。" : "")) }
       }
     }
   }

@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -164,6 +165,9 @@ object PwVault {
   private var clip: SecretClip? = null
   /** bumped on every change, so rows that read has() recompose */
   var version by mutableIntStateOf(0); private set
+  /** 2.8: an email (or 微信 / QQ / Facebook) card's own password is kept under "identity.<identity id>", so it can
+   *  never share a slot (or a GCM AAD) with an account id. Same rules: this device only, never in the data. */
+  fun identityKey(id: String) = "identity.$id"
 
   fun init(ctx: Context) {
     if (blobs == null) blobs = PrefsBlobs(ctx.applicationContext)
@@ -284,6 +288,8 @@ fun PasswordSection(accountId: String) {
   // hidden again as soon as the app leaves the front (also before the app-switcher thumbnail)
   LaunchedEffect(AppLock.resumed) { if (!AppLock.resumed) shown = null }
   LaunchedEffect(has) { if (!has) shown = null }
+  // 「存密码」 right after adding this entry: open the field straight away
+  LaunchedEffect(accountId) { if (Store.pwAutoEdit == accountId) { Store.pwAutoEdit = null; if (!has) editing = true } }
   // no screenshots / screen recording / app-switcher picture while it is on screen
   val secure = shown != null
   DisposableEffect(secure, act) {
@@ -352,4 +358,52 @@ private fun PasswordDialog(replacing: Boolean, onDismiss: () -> Unit, onSave: (S
     },
     confirmButton = { TextButton({ if (text.isNotEmpty()) onSave(text) }, enabled = text.isNotEmpty()) { Text("保存") } },
     dismissButton = { TextButton(onDismiss) { Text("取消") } })
+}
+
+/** 存密码 for several entries added at once: the new entries in a short list, each with 添加密码; saving one moves on to the next. */
+@Composable
+fun PwBatchSheet(ids: List<String>) {
+  val ctx = LocalContext.current
+  val act = ctx.fragmentActivity()
+  val list = ids.mapNotNull { Store.account(it) }
+  val saved = remember(PwVault.version) { PwVault.init(ctx); ids.filter { PwVault.has(it) }.toSet() }
+  var editing by remember { mutableStateOf<String?>(null) }
+  SheetScroll {
+    T("存密码", 22f, FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
+    list.forEach { a ->
+      val done = a.id in saved
+      Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().press(0.98f, enabled = !done) { editing = a.id }
+        .glass(RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        AppIcon(a, 40.dp)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+          T(a.name, 16f, FontWeight.SemiBold, lines = 1)
+          a.handle?.let { T(Store.handleText(it), 13f, color = pal.secondary, lines = 1) }
+        }
+        if (done) {
+          Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color(0xFF30D158))
+          Spacer(Modifier.width(4.dp)); T("已保存", 14f, FontWeight.SemiBold, androidx.compose.ui.graphics.Color(0xFF30D158))
+        } else {
+          Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp), tint = pal.accent)
+          Spacer(Modifier.width(4.dp)); T("添加密码", 14f, FontWeight.SemiBold, pal.accent)
+        }
+      }
+    }
+    T("密码只存在这台设备上，不同步、不备份。不想存的可以跳过。", 12f, color = pal.tertiary,
+      modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp).padding(top = 8.dp))
+    Row(Modifier.padding(top = 18.dp).press { Store.pop() }.glass(RoundedCornerShape(50)).padding(horizontal = 22.dp, vertical = 10.dp)) {
+      T("完成", 15f, FontWeight.SemiBold, pal.accent)
+    }
+  }
+  val cur = editing
+  if (cur != null && !AppLock.blocking) PasswordDialog(false, { editing = null }) { pw ->
+    act?.let {
+      PwVault.save(it, cur, pw) { ok ->
+        if (!ok) return@save
+        Store.show("已保存密码")
+        // walk on to the next entry without a password
+        editing = list.firstOrNull { x -> x.id != cur && x.id !in saved && !PwVault.has(x.id) }?.id
+      }
+    }
+  }
 }

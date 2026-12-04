@@ -83,9 +83,10 @@ struct MapView: View {
       let i = m.ids[k]
       let y0 = m.idY[k] + cardH / 2
       let g = Set(m.members[i.id] ?? [i.id])
+      let tint = cardTint(i)
       // only App ↔ identity threads: a 微信 / QQ binding is a tag on its node, not a line
       for j in m.apps.indices where m.apps[j].identityIds.contains(where: { g.contains($0) }) {
-        threads.append(ThreadSpec(id: i.id + ">" + m.apps[j].id, owner: i.id, app: m.apps[j].id, color: i.color,
+        threads.append(ThreadSpec(id: i.id + ">" + m.apps[j].id, owner: i.id, app: m.apps[j].id, color: tint,
                                   from: CGPoint(x: 16 + L, y: y0), to: CGPoint(x: rx, y: m.appY[j] + appH / 2),
                                   delay: 0.18 + Double(k) * 0.07 + Double(j) * 0.012))
       }
@@ -171,8 +172,8 @@ struct MapView: View {
     .foregroundStyle(.white)
     .padding(.horizontal, 11)
     .frame(width: width, height: cardH, alignment: .leading)
-    .background(skinGradient(i.color), in: shape)
-    .bakedShadow(shape, key: "mini\(i.isPhone)\(i.color)", color: Color(hex: i.color).opacity(0.4), radius: 10, y: 5)
+    .background(skinGradient(cardTint(i)), in: shape)
+    .bakedShadow(shape, key: "mini\(i.isPhone)\(cardTint(i))", color: Color(hex: cardTint(i)).opacity(0.4), radius: 10, y: 5)
   }
 }
 

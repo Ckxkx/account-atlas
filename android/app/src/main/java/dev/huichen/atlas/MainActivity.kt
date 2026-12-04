@@ -7,6 +7,15 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -78,6 +87,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -89,11 +99,11 @@ import androidx.compose.runtime.withFrameNanos
 import kotlin.math.hypot
 import kotlin.math.max
 
-class MainActivity : FragmentActivity() {
+open class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // 启动画面: the system splash (Theme.Atlas.Starting) goes as soon as the first frame is drawn; that frame
-    // is the 「星图点亮」 overlay at the same size and place, so there is no hand-over jump
+    // is the 「星轨划过」 / 「星图点亮」 overlay at the same size and place, so there is no hand-over jump
     val splash = installSplashScreen()
     if (android.os.Build.VERSION.SDK_INT >= 31) splash.setOnExitAnimationListener { it.remove() }
     super.onCreate(savedInstanceState)
@@ -106,6 +116,7 @@ class MainActivity : FragmentActivity() {
     AppLock.init(applicationContext)
     AppLock.applyRecents(this)
     PwVault.init(applicationContext)
+    Store.flushPw()   // a delete whose 撤销 window was cut short by the app being closed
     Updater.init(applicationContext)
     if (intent?.hasExtra("atlasRoute") == true || intent?.hasExtra("atlasTab") == true) Store.seedDemo()
     IconCache.prewarm(applicationContext)
@@ -126,6 +137,7 @@ class MainActivity : FragmentActivity() {
     }
     // the overlay only on a real cold start: not with the 应用锁 on (lock screen first), not with animations off,
     // not for the CI screenshot launches, not when the activity is recreated
+    Splash.star = AppIcon.current(this) != "classic"
     Splash.on = savedInstanceState == null && !AppLock.enabled && !Splash.reduceMotion(this) &&
       intent?.hasExtra("atlasRoute") != true && intent?.hasExtra("atlasTab") != true && intent?.hasExtra("atlasTheme") != true
     enableEdgeToEdge(SystemBarStyle.auto(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT))
@@ -184,12 +196,30 @@ fun AtlasRoot(startTab: Int) {
             confirmButton = { androidx.compose.material3.TextButton({ Store.mergeDuplicates() }) { Text("合并") } },
             dismissButton = { androidx.compose.material3.TextButton({ Store.declineMerge() }) { Text("暂不") } })
         }
+        Store.askPassword?.let { id ->
+          if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
+            GlassAlertDialog(onDismissRequest = { Store.askPassword = null },
+              title = { Text("要存这个账号的密码吗？") },
+              text = { Text("密码只存在这台设备上，不同步、不备份。") },
+              confirmButton = { androidx.compose.material3.TextButton({ Store.askPassword = null; Store.pwAutoEdit = id; Store.push(Route.AccountR(id)) }) { Text("存密码") } },
+              dismissButton = { androidx.compose.material3.TextButton({ Store.askPassword = null }) { Text("跳过") } })
+          }
+        }
+        Store.askPasswords?.let { ids ->
+          if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
+            GlassAlertDialog(onDismissRequest = { Store.askPasswords = null },
+              title = { Text("要存这 ${ids.size} 个账号的密码吗？") },
+              text = { Text("在一个列表里逐个填写。密码只存在这台设备上，不同步、不备份。") },
+              confirmButton = { androidx.compose.material3.TextButton({ Store.askPasswords = null; Store.push(Route.PwBatch(ids)) }) { Text("存密码") } },
+              dismissButton = { androidx.compose.material3.TextButton({ Store.askPasswords = null }) { Text("跳过") } })
+          }
+        }
         // 检查更新: waits while the lock screen / 操作演示 is up
         UpdateDialog()
         if (!AppLock.blocking && !Splash.on) CrashLogDialog()
         // 2.6 应用锁: the lock screen / app-switcher cover goes over everything (sheets and toasts included)
         LockOverlay()
-        // 启动画面「星图点亮」 (≤ 1.2 s, a tap skips it); dialogs above wait for it
+        // 启动画面「星轨划过」/ 经典「星图点亮」 (≤ 1.2 s, a tap skips it); dialogs above wait for it
         LaunchSplash()
         BackHandler(enabled = AppLock.blocking) { (view.context as? android.app.Activity)?.moveTaskToBack(true) }
         snap?.let { img ->
@@ -205,14 +235,16 @@ fun AtlasRoot(startTab: Int) {
   }
 }
 
+/** 卡包 ⇄ 全部 App: the incoming page settles like the iOS spring (fast start, long soft landing) */
+private val TabEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
+
 @Composable
 fun Shell(startTab: Int) {
   var tab by remember { mutableIntStateOf(startTab.coerceIn(0, 2)) }
-  var dir by remember { mutableIntStateOf(1) }
   val hap = haptics()
   val sheetUp = Store.routes.isNotEmpty()
   val backScale by animateFloatAsState(if (sheetUp) 0.94f else 1f, calm(), label = "back")
-  LaunchedEffect(Unit) { Tour.requestTab = { t -> if (t != tab) { dir = if (t >= tab) 1 else -1; tab = t } } }
+  LaunchedEffect(Unit) { Tour.requestTab = { t -> if (t != tab) tab = t } }
   BackHandler(enabled = sheetUp) { Store.pop() }
   // Liquid Glass (Android 12+): the pages are what the tab bar sees through, the whole shell is what sheets see through
   // Before Android 12 no GraphicsLayer is made at all, so the sheets draw exactly as in 2.4 (an Android 11
@@ -226,22 +258,31 @@ fun Shell(startTab: Int) {
     Box(Modifier.fillMaxSize().graphicsLayer { scaleX = backScale; scaleY = backScale }.clip(RoundedCornerShape(if (sheetUp) 28.dp else 0.dp))) {
      Box(Modifier.fillMaxSize().then(if (pageBackdrop != null) Modifier.backdropSource(pageBackdrop) else Modifier)) {
       Glow()
-      // the page you switch to slides in a little from the side you came from
-      for (k in 0..2) {
-        if (k == tab) key(k) {
-          val enter = remember { Animatable(0f) }
-          LaunchedEffect(Unit) { enter.animateTo(1f, calm(380f)) }
-          val d = LocalDensity.current
-          Box(Modifier.fillMaxSize().graphicsLayer {
-            alpha = 0.35f + 0.65f * enter.value
-            translationX = (1 - enter.value) * dir * with(d) { 28.dp.toPx() }
-          }) {
-            when (k) { 0 -> WalletScreen(); 1 -> SitesScreen(); else -> MapScreen() }
-          }
+      // 卡包 ⇄ 全部 App ⇄ 关系图: short directional slide + cross-fade. The page you switch to comes in 28dp from the
+      // side you came from and fades in (300 ms) while the old one slides the other way and fades out (220 ms);
+      // only the two pages' layers move (offset + alpha), the tab bar's glass keeps sampling them as before.
+      // Animations off (开发者选项 / 无障碍): switches instantly. As before, a page is composed only while shown.
+      val ctx = LocalContext.current
+      val still = remember { Splash.reduceMotion(ctx) }
+      val slide = with(LocalDensity.current) { 28.dp.roundToPx() }
+      AnimatedContent(
+        targetState = tab,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+          val d = if (targetState > initialState) 1 else -1
+          val move = if (still) EnterTransition.None togetherWith ExitTransition.None
+            else (slideInHorizontally(tween(300, easing = TabEase)) { d * slide } + fadeIn(tween(260, easing = LinearOutSlowInEasing))) togetherWith
+              (slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } + fadeOut(tween(200)))
+          move using SizeTransform(clip = false)
+        },
+        label = "tabs",
+      ) { k ->
+        Box(Modifier.fillMaxSize()) {
+          when (k) { 0 -> WalletScreen(); 1 -> SitesScreen(); else -> MapScreen() }
         }
       }
      }
-      TabBar(tab, pageBackdrop, Modifier.align(Alignment.BottomCenter)) { t -> if (t != tab) { dir = if (t >= tab) 1 else -1; tab = t; hap(TICK) } }
+      TabBar(tab, pageBackdrop, Modifier.align(Alignment.BottomCenter)) { t -> if (t != tab) { tab = t; hap(TICK) } }
     }
    }
     Sheets(shellBackdrop)
@@ -251,7 +292,7 @@ fun Shell(startTab: Int) {
 
 @Composable
 fun Glow() {
-  val c = androidx.compose.animation.animateColorAsState(hex(Store.active?.color ?: "#3a3a3c"), tween(600), label = "glow").value
+  val c = androidx.compose.animation.animateColorAsState(hex(Store.active?.let { cardHex(it) } ?: "#3a3a3c"), tween(600), label = "glow").value
   val dark = pal.dark
   Canvas(Modifier.fillMaxSize()) {
     drawRect(if (dark) Color.Black else hex("#f2f2f7"))
@@ -396,6 +437,7 @@ fun SheetHost(r: Route) {
     Route.Settings -> SettingsSheet()
     Route.Share -> ShareSheet()
     Route.Categories -> CategoriesPage(null)
+    is Route.PwBatch -> PwBatchSheet(r.ids)
   }
 }
 
@@ -429,3 +471,7 @@ fun ToastView(modifier: Modifier) {
     }
   }
 }
+
+/** 经典 icon: the same app, launched by the .LauncherClassic alias, with the old 星图 artwork on its system launch
+ *  screen (Theme.Atlas.Starting.Classic in the manifest); an activity-alias cannot carry its own splash theme. */
+class ClassicActivity : MainActivity()

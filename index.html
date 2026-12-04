@@ -11,10 +11,10 @@
   <meta name="description" content="每个邮箱和手机号注册了哪些网站与 App，一眼看清" />
   <title>账号 · Atlas</title>
   <script>try{if(localStorage.getItem("atlas.theme")==="light"){document.documentElement.dataset.theme="light";document.querySelector('meta[name="apple-mobile-web-app-status-bar-style"]').content="default";document.querySelector('meta[name="theme-color"]').content="#f2f2f7"}}catch(e){}</script>
-  <link rel="icon" href="logo.svg?v=4" type="image/svg+xml" />
+  <link rel="icon" href="logo.svg?v=5" type="image/svg+xml" />
   <link rel="manifest" href="manifest.webmanifest" />
-  <link rel="apple-touch-icon" href="icon.png?v=4" />
-  <link rel="stylesheet" href="styles.css?v=1796800000" />
+  <link rel="apple-touch-icon" href="icon.png?v=5" />
+  <link rel="stylesheet" href="styles.css?v=1796800001" />
 </head>
 <body>
   <div class="glow" id="glow"></div>
@@ -28,6 +28,10 @@
         <button class="round" id="addBtn" aria-label="添加"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
         <button class="round" id="menuBtn" aria-label="更多"><svg viewBox="0 0 24 24"><circle cx="6" cy="12" r="1.3" class="f"/><circle cx="12" cy="12" r="1.3" class="f"/><circle cx="18" cy="12" r="1.3" class="f"/></svg></button>
       </div>
+    </div>
+    <div class="menu add-menu" id="addMenu" role="menu">
+      <button data-add="identity"><span>添加身份<small>邮箱、手机号、Apple ID…</small></span><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="9" cy="11" r="2.2"/><path d="M5.8 16.5c.5-1.7 1.7-2.6 3.2-2.6s2.7.9 3.2 2.6M14.5 10h4M14.5 13.5h3"/></svg></button>
+      <button data-add="app"><span>添加网站或 App</span><svg viewBox="0 0 24 24"><rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/></svg></button>
     </div>
     <div class="menu" id="menu" role="menu">
       <button data-act="sync"><span>加密同步<small>未开启</small></span><svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9a4 4 0 0 1-.5 9H7Z"/></svg></button>
@@ -113,7 +117,7 @@
 
   <div class="toast" id="toast"></div>
   <input type="file" id="fileInput" accept="application/json" hidden />
-  <script src="app.js?v=1796800002"></script>
+  <script src="app.js?v=1796800007"></script>
 <script>if("serviceWorker" in navigator&&location.protocol.startsWith("http"))addEventListener("load",()=>navigator.serviceWorker.register("sw.js"));</script>
 </body>
 </html>

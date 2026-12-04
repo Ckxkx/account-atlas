@@ -29,6 +29,8 @@ sealed class Route {
   data object Share : Route()
   /** 分类管理 opened from the account form's 编辑分类… */
   data object Categories : Route()
+  /** 存密码 for several entries added at once */
+  data class PwBatch(val ids: List<String>) : Route()
 }
 
 data class Entry(val key: Long, val route: Route)
@@ -60,7 +62,18 @@ object Store {
   /** sheet stack: the last one is on top (iOS presents a sheet over a sheet) */
   var routes by mutableStateOf(listOf<Entry>())
   private var nextKey = 0L
-  var toast by mutableStateOf<Toast?>(null)
+  private val toastState = mutableStateOf<Toast?>(null)
+  var toast: Toast?
+    get() = toastState.value
+    set(v) {
+      val old = toastState.value
+      toastState.value = v
+      // the 撤销 for a deleted entry is gone once its toast is (timed out, swiped away, tapped or replaced)
+      if (pwPending.isNotEmpty() && old?.id != v?.id && v?.id != pwPendingToast) flushPw()
+    }
+  /** deleted entries whose saved password waits until 撤销 is no longer possible (kept in prefs too, so a killed app finishes it at launch) */
+  private var pwPending: List<String> = emptyList()
+  private var pwPendingToast: Long? = null
   var demoFocus by mutableStateOf<String?>(null)
   var toastAction: (() -> Unit)? = null
   var onSaved: (() -> Unit)? = null
@@ -71,6 +84,12 @@ object Store {
   var recovered = false; private set
   /** 2.4: how many duplicate identities wait on the one-time 合并 question (0 = don't ask) */
   var mergeAsk by mutableIntStateOf(0)
+  /** a site / App was just added on its own: ask once whether to save its password on this device */
+  var askPassword by mutableStateOf<String?>(null)
+  /** open the 添加密码 field as soon as this account's detail shows */
+  var pwAutoEdit: String? = null
+  /** several entries were just added at once: offer to save their passwords (a short list) */
+  var askPasswords by mutableStateOf<List<String>?>(null)
 
   /** Accounts saved before 2.3.1 with no icon of their own and no bundled one (王者荣耀, 金铲铲之战 …) were
    *  drawn with a parent site's logo or a tiny favicon. Look each name up on the App Store once and keep
@@ -197,6 +216,38 @@ object Store {
     if (message != null) show(message, if (undo) "撤销" else null) { undo() }
   }
   fun undo() { undoSnap?.let { data = it; save(); fixActive() } }
+
+  /** deletes entries with 撤销. Their saved passwords stay until the 撤销 can no longer happen, then go (unless the entry came back). */
+  fun deleteAccounts(ids: List<String>, message: String = "已删除") {
+    flushPw()
+    val had = ids.filter { PwVault.has(it) }
+    mutate(message) { s -> s.copy(accounts = s.accounts.filter { it.id !in ids }) }
+    deferPw(had)
+  }
+  /** 2.8: deletes an identity with 撤销; its own saved password (email / login card) goes only once 撤销 can no
+   *  longer bring the card back, exactly like deleteAccounts. */
+  fun deleteIdentity(id: String, message: String = "已删除") {
+    flushPw()
+    val k = PwVault.identityKey(id)
+    val had = if (PwVault.has(k)) listOf(k) else emptyList()
+    mutate(message) { s -> s.withoutIdentity(id) }
+    deferPw(had)
+  }
+  private fun deferPw(had: List<String>) {
+    if (had.isEmpty()) return
+    pwPending = had; pwPendingToast = toast?.id
+    prefs.edit().putStringSet("atlas.pwPending", had.toSet()).apply()
+    if (toast == null) flushPw()
+  }
+  fun flushPw() {
+    if (!ready) return
+    val ids = pwPending.ifEmpty { prefs.getStringSet("atlas.pwPending", emptySet())?.toList() ?: emptyList() }
+    pwPending = emptyList(); pwPendingToast = null
+    prefs.edit().remove("atlas.pwPending").apply()
+    val r = realData()
+    val live = (r.accounts.map { it.id } + r.identities.map { PwVault.identityKey(it.id) }).toSet()
+    ids.filter { it !in live }.forEach { PwVault.delete(it) }
+  }
 
   private fun remember() {
     seen = HashMap()

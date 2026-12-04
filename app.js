@@ -262,10 +262,21 @@
     if (k !== ui.kind) { ui.kind = k; localStorage.setItem('atlas.kind', k); }
     const d = deck(); ui.active = focusId ? Math.max(0, d.findIndex(i => i.id === focusId)) : 0;
   }
-  // mainland China carrier from the number prefix
+  // ITU calling codes of two digits (1 and 7 are the one-digit ones; every other code has three)
+  const CC2 = new Set('20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98'.split(' '));
+  const callingCode = d => !d ? '' : /^[17]/.test(d) ? d[0] : CC2.has(d.slice(0, 2)) ? d.slice(0, 2) : d.slice(0, 3);
+  // mainland China carrier from the number prefix. A number written with + / 00 and a code other than 86 is never
+  // looked up in the mainland table (+1 310 555 1234 is "+1", not 中国联通).
   function carrier(v) {
-    const d = v.replace(/\D/g, '').replace(/^0086|^86(?=1\d{10}$)/, '');
-    if (!/^1\d{10}$/.test(d)) { const m = v.trim().match(/^\+(\d{1,3})/); return m && m[1] !== '86' ? `+${m[1]}` : ''; }
+    const t = String(v || '').trim(); let d = t.replace(/\D/g, '');
+    if (/^(\+|00)/.test(t)) {
+      if (t.startsWith('00')) d = d.slice(2);
+      const cc = callingCode(d);
+      if (!cc) return '';
+      if (cc !== '86') return `+${cc}`;
+      d = d.slice(2);
+    } else if (/^861\d{10}$/.test(d)) d = d.slice(2);
+    if (!/^1\d{10}$/.test(d)) return '';
     const p3 = d.slice(0, 3), p4 = d.slice(0, 4);
     if (/^(13[4-9]|147|148|15[0-27-9]|172|178|18[2-478]|195|197|198)$/.test(p3) && p4 !== '1349') return '中国移动';
     if (/^(13[0-2]|145|146|15[56]|16[67]|17[156]|18[56]|196)$/.test(p3)) return '中国联通';
@@ -273,6 +284,9 @@
     if (p3 === '192') return '中国广电';
     return '';
   }
+  // 2.8: what the card shows, the user's own pick (携号转网 etc.) first, else from the number
+  const CARRIERS = ['中国移动', '中国联通', '中国电信', '中国广电'];
+  const carrierOf = i => (typeof i.carrier === 'string' && i.carrier.trim()) || carrier(i.value);
   const CHIP = '<svg class="chip" viewBox="0 0 40 30" aria-hidden="true"><rect x=".5" y=".5" width="39" height="29" rx="6"/><path d="M13 .5v9M27 .5v9M13 20.5v9M27 20.5v9M.5 10h12.5c2 0 2 10 0 10H.5M39.5 10H27c-2 0-2 10 0 10h12.5M13 15h14"/></svg>';
   // an eSIM has no physical card: a quiet outlined tag stands in for the gold chip
   const ESIM = '<span class="esim" aria-label="eSIM">eSIM</span>';
@@ -449,7 +463,7 @@
     apple: '<svg viewBox="0 0 24 24"><path class="f" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.8-1.6 0-3.2 1-4 2.5-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.2.8 1.3 0 2.1-1.2 2.9-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.4-.9-2.4-4ZM14 5.3c.7-.8 1.1-1.9 1-3-.9 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1.1.1 2.1-.5 2.8-1.3Z"/></svg>',
   };
   const idGlyph = i => i.type === 'login' ? ICON[provOf(i)] : ICON[i.type] || ICON.login;
-  const idIcon = (i, size = '') => `<span class="icon ${size}${isESim(i) ? ' esim-ic' : ''}" style="--c:${i.color}">${isESim(i) ? 'eSIM' : idGlyph(i)}</span>`;
+  const idIcon = (i, size = '') => `<span class="icon ${size}${isESim(i) ? ' esim-ic' : ''}" style="--c:${ic(i)}">${isESim(i) ? 'eSIM' : idGlyph(i)}</span>`;
   function favIcon(a, size = '') {
     const loc = customIcon(a) || localIcon(a);
     if (loc) return `<span class="icon fav full ${size}"><img alt="" loading="lazy" decoding="async" width="64" height="64" src="${loc}"></span>`;
@@ -482,13 +496,13 @@
   // 隐藏用户名 hides labels and usernames everywhere they're shown (not in the edit form)
   const hd = h => lbl(h);
   const handle = a => a.handle ? `<em class="hd">${esc(hd(a.handle))}</em>` : '';
-  const caps = ids => ids.map(idById).filter(Boolean).map(i => `<span class="cap" style="--c:${i.color}"><i></i>${esc(i.label ? lbl(i.label) : (i.type === 'login' ? LOGIN[provOf(i)].short || LOGIN[provOf(i)].name : display(i)))}</span>`).join('');
+  const caps = ids => ids.map(idById).filter(Boolean).map(i => `<span class="cap" style="--c:${ic(i)}"><i></i>${esc(i.label ? lbl(i.label) : (i.type === 'login' ? LOGIN[provOf(i)].short || LOGIN[provOf(i)].name : display(i)))}</span>`).join('');
 
   // ---------- toast (notification banner) ----------
   let toastTimer;
   function toast(msg, action) {
     const t = $('#toast');
-    t.innerHTML = `<img class="ti" src="icon.png?v=4" alt=""><span class="tx"><span class="tn">账号星图</span><span class="tt">${esc(msg)}</span></span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
+    t.innerHTML = `<img class="ti" src="icon.png?v=5" alt=""><span class="tx"><span class="tn">账号星图</span><span class="tt">${esc(msg)}</span></span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
     if (action) t.querySelector('button').onclick = () => { action.fn(); t.classList.remove('show'); };
     t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), action ? 4500 : 2200);
@@ -507,6 +521,75 @@
   const officialBg = id => BGS.find(b => b.id === id)?.src || '';
   // what a card shows: _bg is the form's preview ('' = no picture), then the own picture if it is here, then the official one
   const bgSrc = i => i._bg !== undefined ? i._bg : picUrl(i.pic) || officialBg(i.bg);
+  // 2.8: everything outside the card face that comes from the card colour (glow, shadows, chips, ticks, small cards,
+  // map threads, share image) follows the cover. ic(i) = the card colour for those: i.color for a card without a
+  // picture; for a picture card a CSS var (--tint-<key>) that falls back to i.color and is set on <html> once the
+  // picture's representative colour is known, so everything already on screen recolours without a re-render.
+  // Computed once per picture (key: own picture id / official id / form preview hash), decoded off the main thread.
+  const TINT = new Map(), tintJobs = new Map(), picHere = new Map();
+  const hash36 = str => { let h = 2166136261; for (let k = 0; k < str.length; k++) { h ^= str.charCodeAt(k); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+  function tintSrc(i) {
+    if (i._bg !== undefined) return i._bg ? ['u' + hash36(i._bg), i._bg] : null;
+    if (i.pic && /^[0-9a-f]{32}$/.test(i.pic)) {
+      let u = picHere.get(i.pic);
+      if (!u) { u = picUrl(i.pic); if (u) picHere.set(i.pic, u); }   // content-addressed: a found picture never changes
+      if (u) return ['p' + i.pic, u];
+    }
+    const o = officialBg(i.bg); if (o && /^[\w-]+$/.test(i.bg)) return ['b' + i.bg, o];
+    return null;
+  }
+  // one colour for a picture (same recipe as Backgrounds.kt / Backgrounds.swift), from a 32×20 downscale: neutral when
+  // under 30 % of the pixels are colourful (2.8.1: a few red pixels used to pull a grey photo to brown), else the
+  // dominant hue (12 bins ± 1, weighted by saturation × brightness); brightness kept in 0.42–0.82
+  function pictureTint(d) {
+    const hsv = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn; let h = 0;
+      if (dd) { h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; h *= 60; if (h < 0) h += 360; }
+      return [h, mx ? dd / mx : 0, mx]; };
+    let nr = 0, ng = 0, nb = 0, nn = 0; const cols = [], bins = new Array(12).fill(0), n = d.length / 4;
+    for (let k = 0; k < d.length; k += 4) {
+      const r = d[k] / 255, g = d[k + 1] / 255, b = d[k + 2] / 255, [hu, s, v] = hsv(r, g, b);
+      if (s >= .25 && v >= .2) { const bin = Math.floor(hu / 30) % 12; cols.push([r, g, b, bin, s * v]); bins[bin] += s * v; }
+      else { nr += r; ng += g; nb += b; nn++; }
+    }
+    let h, sa, v;
+    if (cols.length < .3 * n) {
+      if (!nn) return null;
+      [h, sa, v] = hsv(nr / nn, ng / nn, nb / nn); sa = Math.min(sa, .12);
+    } else {
+      const sc = i => bins[(i + 11) % 12] + bins[i] + bins[(i + 1) % 12];
+      let top = 0; for (let i = 1; i < 12; i++) if (sc(i) > sc(top)) top = i;
+      let sr = 0, sg = 0, sb = 0, sw = 0;
+      for (const c of cols) if (Math.min(Math.abs(c[3] - top), 12 - Math.abs(c[3] - top)) <= 1) { sr += c[0] * c[4]; sg += c[1] * c[4]; sb += c[2] * c[4]; sw += c[4]; }
+      if (!sw) return null;
+      [h, sa, v] = hsv(sr / sw, sg / sw, sb / sw); sa = Math.min(.85, sa * 1.25 + .05);
+    }
+    v = Math.min(.82, Math.max(.42, v));
+    const c = v * sa, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
+    const [R, G, B] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+    return '#' + [R, G, B].map(t => Math.round((t + m) * 255).toString(16).padStart(2, '0')).join('');
+  }
+  async function computeTint(src) {
+    const blob = src.startsWith('data:') ? new Blob([Uint8Array.from(atob(src.split(',')[1]), c => c.charCodeAt(0))], { type: 'image/jpeg' }) : await (await fetch(src)).blob();
+    let bmp;
+    try { bmp = await createImageBitmap(blob, { resizeWidth: 32, resizeHeight: 20, resizeQuality: 'medium' }); }
+    catch { bmp = await createImageBitmap(blob); }   // older engines without the resize options
+    const c = document.createElement('canvas'); c.width = 32; c.height = 20;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.drawImage(bmp, 0, 0, 32, 20); bmp.close?.();
+    return pictureTint(g.getImageData(0, 0, 32, 20).data);
+  }
+  // resolves to the picture's tint (hex), or null when the card has no picture / it can't be read
+  function tintOf(i) {
+    const s = tintSrc(i); if (!s) return Promise.resolve(null);
+    const [key, src] = s;
+    if (TINT.has(key)) return Promise.resolve(TINT.get(key));
+    if (!tintJobs.has(key)) tintJobs.set(key, computeTint(src).then(hx => {
+      if (hx) { TINT.set(key, hx); document.documentElement.style.setProperty('--tint-' + key, hx); }
+      return hx;
+    }).catch(() => null));
+    return tintJobs.get(key);
+  }
+  const ic = i => { const s = tintSrc(i); if (!s) return i.color; if (TINT.has(s[0])) return TINT.get(s[0]); tintOf(i); return `var(--tint-${s[0]}, ${i.color})`; };
+  const tintHex = async i => (await tintOf(i)) || i.color;   // a real hex, for canvas drawing
   const picId = async url => [...new Uint8Array(await crypto.subtle.digest('SHA-256', Uint8Array.from(atob(url.split(',')[1]), c => c.charCodeAt(0))))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 32);
   // any image → a center-cropped card-shaped JPEG (credit-card ratio), small enough for localStorage
   async function makeBg(blob) {
@@ -527,15 +610,15 @@
   function walletCard(i, extra = '') {
     const accs = accountsOf(i.id), n = accs.length;
     const stack = accs.slice(0, 4).map(a => favIcon(a)).join('');
-    const sim = i.type === 'phone', car = sim ? carrier(i.value) : '';
+    const sim = i.type === 'phone', car = sim ? carrierOf(i) : '', carShort = car.startsWith('中国') ? car.slice(2) : car;
     const lg = i.type === 'login', via = lg ? viaOf(i) : null;
     const kind = lg ? `${idGlyph(i)}${esc(LOGIN[provOf(i)].name)}${i.label ? `<small class="wc-lbl">${esc(lbl(i.label))}</small>` : ''}`
       : `${sim ? (isESim(i) ? ESIM : CHIP) : ICON.email}${esc(i.label ? lbl(i.label) : (sim ? '手机号' : '邮箱'))}${i.apple === true ? `<span class="wc-apple" aria-label="Apple ID">${ICON.apple}</span>` : ''}`;
     const nb = lg ? bindsOf(i).length : 0;
     const note = lg ? (via ? `绑定 ${ttl(via)}${nb > 1 ? ` 等 ${nb} 个` : ''}` : i.notes || LOGIN[provOf(i)].name)
-      : [i.apple === true ? 'Apple ID' : '', sim ? [car && !(i.notes || '').includes(car.slice(2)) ? car : '', i.notes].filter(Boolean).join(' · ') || (i.apple === true ? '' : '手机号') : i.notes || (i.apple === true ? '' : '邮箱')].filter(Boolean).join(' · ');
+      : [i.apple === true ? 'Apple ID' : '', sim ? [car && !(i.notes || '').includes(carShort) ? car : '', i.notes].filter(Boolean).join(' · ') || (i.apple === true ? '' : '手机号') : i.notes || (i.apple === true ? '' : '邮箱')].filter(Boolean).join(' · ');
     const bg = bgSrc(i);
-    return `<button class="wcard ${sim ? 'sim' : ''}${lg ? ' login lg-' + provOf(i) : ''}${bg ? ' has-bg' : ''}" ${extra} data-identity="${i.id}" style="--c:${i.color};--g:${skin(i.color)}">
+    return `<button class="wcard ${sim ? 'sim' : ''}${lg ? ' login lg-' + provOf(i) : ''}${bg ? ' has-bg' : ''}" ${extra} data-identity="${i.id}" style="--c:${ic(i)};--g:${skin(i.color)}">
       ${bg ? `<img class="wc-bg" src="${esc(bg)}" alt="" decoding="async">` : poster(accs.slice().sort((a, b) => b.createdAt - a.createdAt), 9)}
       <span class="sheen"></span>
       <span class="wc-top"><span class="wc-kind">${kind}</span>
@@ -568,7 +651,7 @@
     renderSeg();
     w.innerHTML = d.map(i => walletCard(i)).join('') +
       (state.identities.length ? `<button class="wcard ghost ${ui.kind === 'phone' ? 'sim' : ''}" data-new="identity" data-type="${ui.kind}"><div>${ICON.plus}添加${word}</div></button>`
-        : `<button class="wcard ghost first" data-new="identity"><img src="icon.png?v=4" alt=""><b>从一个邮箱或手机号开始</b><span>每张卡片记着它注册、绑定过的网站与 App</span><em>${ICON.plus}添加</em></button>`);
+        : `<button class="wcard ghost first" data-new="identity"><img src="icon.png?v=5" alt=""><b>从一个邮箱或手机号开始</b><span>每张卡片记着它注册、绑定过的网站与 App</span><em>${ICON.plus}添加</em></button>`);
     fixStack(w);
     $('#dots').innerHTML = [...d, 0].map((_, k) => `<i class="${k === ui.active ? 'on' : ''}"></i>`).join('');
     ui.active = Math.min(ui.active, d.length);
@@ -658,7 +741,7 @@
   function onActiveChange(deferGrid = false) {
     $$('#dots i').forEach((d, k) => d.classList.toggle('on', k === ui.active));
     const i = cur();
-    animateGlow(i ? i.color : '#3a3a3c');
+    animateGlow(i ? ic(i) : '#3a3a3c');
     // rebuilding the icon grid mid-swipe costs a long frame; do it once the wallet comes to rest
     if (deferGrid) gridStale = true; else { gridStale = false; renderGrid(); }
   }
@@ -740,7 +823,13 @@
 
   function renderSites() {
     const v = $('#siteList');
-    if (!state.accounts.length) { v.innerHTML = `<div class="empty"><h3>还没有网站</h3><p>记下一个网站或 App，选上它用的是哪个邮箱、哪个手机号。</p><button class="btn-filled" data-new="account">添加网站或 App</button></div>`; $('#filters').innerHTML = ''; return; }
+    if (!state.accounts.length) {
+      // no identity yet: nothing to pick in the picker, so the identity comes first
+      v.innerHTML = state.identities.length
+        ? `<div class="empty"><h3>还没有网站</h3><p>记下一个网站或 App，选上它用的是哪个邮箱、哪个手机号。</p><button class="btn-filled" data-new="account">添加网站或 App</button></div>`
+        : `<div class="empty"><h3>还没有网站</h3><p>先添加一个邮箱或手机号，再记下用它注册的网站与 App。</p><button class="btn-filled" data-new="identity" data-type="${ui.kind}">添加身份</button><button class="btn-link" data-new="account">添加网站或 App</button></div>`;
+      $('#filters').innerHTML = ''; return;
+    }
     const counts = {};
     state.accounts.forEach(a => counts[a.category] = (counts[a.category] || 0) + 1);
     const cats = catList().filter(c => counts[c]);
@@ -811,6 +900,23 @@
     $$('#tabbar button').forEach((b, k) => b.classList.toggle('active', k === idx));
     th.style.transform = `translateX(${idx * 100}%)`;
     if (!calm()) th.animate([{ scale: '1 1' }, { scale: `${1 + .16 * Math.abs(idx - from)} 1.14`, offset: .35 }, { scale: '.97 .96', offset: .7 }, { scale: '1 1' }], { duration: 620, easing: 'cubic-bezier(.32,.72,0,1)' });
+    // the old view stays on screen for a moment, fixed where it was, and slides / fades out the other way while
+    // the new one comes in (compositor-only: transform + opacity; skipped with reduced motion)
+    const out = $('.view.active');
+    $$('.view.leaving').forEach(v => { v.classList.remove('leaving', 'to-l', 'to-r'); delete v.dataset.leave; v.style.top = v.style.left = v.style.width = v.style.height = ''; });
+    if (out && !calm()) {
+      const r = out.getBoundingClientRect(), st = out.style;
+      st.top = r.top + 'px'; st.left = r.left + 'px'; st.width = r.width + 'px'; st.height = Math.max(0, innerHeight - r.top) + 'px';
+      out.classList.add('leaving', idx > from ? 'to-l' : 'to-r');
+      const tok = out.dataset.leave = String(Date.now() + Math.random());
+      const done = e => {
+        if (e && e.target !== out) return;   // animationend bubbles up from the cards inside
+        out.removeEventListener('animationend', done);
+        if (out.dataset.leave !== tok || out.classList.contains('active')) return;
+        out.classList.remove('leaving', 'to-l', 'to-r'); st.top = st.left = st.width = st.height = '';
+      };
+      out.addEventListener('animationend', done); setTimeout(done, 400);
+    }
     $$('.view').forEach(v => { const on = v.dataset.view === tab; v.classList.toggle('active', on); v.classList.toggle('from-r', on && idx > from); v.classList.toggle('from-l', on && idx < from); });
     $('#topTitle').textContent = { home: '账号', sites: '网站与 App', graph: '关系图' }[tab];
     scrollTo(0, 0);
@@ -900,7 +1006,7 @@
     const idCell = (x, title) => `<button class="cell" data-identity="${x.id}">${idIcon(x)}<span class="cell-main"><span class="cell-title">${esc(title)}</span><span class="cell-sub">${esc(x.label ? lbl(x.label) + ' · ' + display(x) : display(x))}</span></span>${ICON.chev}</button>`;
     openSheet(`${closeX}
       <div class="sheet-body">
-        <div class="cine idcine" style="--c:${i.color};--g:${skin(i.color)}">
+        <div class="cine idcine" style="--c:${ic(i)};--g:${skin(ic(i))}">
           <div class="id-aura"></div>
           ${walletCard(i, 'tabindex="-1" data-static')}
         </div>
@@ -957,6 +1063,12 @@
     let touched = !!existing && !(i.type === 'login' && i.color === LOGIN[provider].color);
     // card background: bg = official id ('' none); pic = this device's own picture ('' none)
     let bg = existing?.bg || '', pic = existing ? picUrl(existing.pic) : '', picKeep = existing?.pic && !pic ? existing.pic : '';
+    // 2.8 运营商: '' = 自动 (from the number), one of CARRIERS, or the user's own text ('*' while 自定义 is picked)
+    const car0 = typeof i.carrier === 'string' ? i.carrier.trim() : '';
+    let carPick = !car0 ? '' : CARRIERS.includes(car0) ? car0 : '*', carCustom = carPick === '*' ? car0 : '';
+    const carHtml = (val = i.value) => { const auto = carrier(val) || '未识别';
+      return [['', `自动`, auto], ...CARRIERS.map(c => [c, c, '']), ['*', '自定义', '其他运营商或虚拟运营商']].map(([v, t, sub]) =>
+        `<button class="check-cell ${carPick === v ? 'on' : ''}" data-car="${v}"><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">${esc(t)}</span>${sub ? `<span class="cell-sub">${esc(sub)}</span>` : ''}</span>${ICON.tick}</button>`).join(''); };
     const PH = { email: ['地址', 'name@example.com', 'email'], phone: ['号码', '+86 138 0000 0000', 'tel'] };
     const ph = () => type === 'login' ? [LOGIN[provider].field, LOGIN[provider].ph, 'text'] : PH[type];
     const palette = () => { const p = type === 'login' ? [LOGIN.wechat.color, LOGIN.qq.color, LOGIN.facebook.color, ...COLORS] : [...COLORS]; if (!p.includes(color)) p.unshift(color); return p; };
@@ -968,7 +1080,7 @@
       `<label class="bgpick add" aria-label="从相册选择">${ICON.plus}<span>${pic ? '换一张' : '自己的图片'}</span><input type="file" accept="image/*" id="fBgFile" hidden></label>`;
     const viaHtml = () => { const opts = state.identities.filter(x => (x.type === 'email' || x.type === 'phone') && x.id !== existing?.id);
       return `<button class="check-cell ${binds.length || addNew ? '' : 'on'}" data-via=""><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">不绑定</span></span>${ICON.tick}</button>` +
-        opts.map(x => `<button class="check-cell ${binds.includes(x.id) ? 'on' : ''}" data-via="${x.id}" style="--c:${x.color}"><i></i><span class="cell-main"><span class="cell-title">${esc(ttl(x))}${appleTag(x)}</span><span class="cell-sub">${esc(typeName(x))}${x.label ? ' · ' + esc(display(x)) : ''}</span></span>${ICON.tick}</button>`).join('') +
+        opts.map(x => `<button class="check-cell ${binds.includes(x.id) ? 'on' : ''}" data-via="${x.id}" style="--c:${ic(x)}"><i></i><span class="cell-main"><span class="cell-title">${esc(ttl(x))}${appleTag(x)}</span><span class="cell-sub">${esc(typeName(x))}${x.label ? ' · ' + esc(display(x)) : ''}</span></span>${ICON.tick}</button>`).join('') +
         `<button class="check-cell ${addNew ? 'on' : ''}" data-via="+"><i style="background:var(--tint)"></i><span class="cell-main"><span class="cell-title">新的手机号或邮箱</span><span class="cell-sub">上面没有时再填</span></span>${ICON.tick}</button>`; };
     const [l0, p0, m0] = ph();
     openSheet(`${bar('取消', existing ? '编辑' : '新身份', existing ? '保存' : '添加', 'id="saveIdentity"')}
@@ -987,6 +1099,10 @@
         <div id="esimBox" ${type === 'phone' ? '' : 'hidden'}>
           <div class="group" style="margin-top:16px"><label class="field switch-row"><span>eSIM</span><input type="checkbox" class="switch" id="fEsim" ${esim ? 'checked' : ''}></label></div>
           <p class="hint">eSIM 没有实体卡，换手机时记得转移。</p>
+          <div class="sec-title">运营商</div>
+          <div class="group" id="carPicks">${carHtml()}</div>
+          <div class="group" id="carCustomBox" style="margin-top:8px" ${carPick === '*' ? '' : 'hidden'}><div class="field"><label>运营商</label><input id="fCarrier" value="${esc(carCustom)}" placeholder="例如 Google Fi、小米移动" autocorrect="off" spellcheck="false"></div></div>
+          <p class="hint">携号转网后号段看不出运营商，在这里改成实际的就行。</p>
         </div>
         <div id="viaBox" ${type === 'login' ? '' : 'hidden'}>
           <div class="sec-title">绑定的手机号/邮箱（可多选）</div>
@@ -1004,8 +1120,9 @@
         <p class="hint">不要在这里填写密码。</p>
       </div>`, { kind: 'form' });
     setTimeout(() => {
+      const carVal = () => carPick === '*' ? ($('#fCarrier')?.value || '').trim() : carPick;
       const preview = () => {
-        const tmp = { _bg: pic || officialBg(bg), id: existing?.id || '_new', type, value: $('#fValue').value.trim() || ph()[1].split(' 或')[0], label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim(), ...(type === 'phone' && esim ? { esim: true } : {}), ...(type !== 'login' && apple ? { apple: true } : {}), ...(type === 'login' ? setBinds({ id: existing?.id || '_new', provider }, binds) : {}) };
+        const tmp = { _bg: pic || officialBg(bg), id: existing?.id || '_new', type, value: $('#fValue').value.trim() || ph()[1].split(' 或')[0], label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim(), ...(type === 'phone' && esim ? { esim: true } : {}), ...(type === 'phone' && carVal() ? { carrier: carVal() } : {}), ...(type !== 'login' && apple ? { apple: true } : {}), ...(type === 'login' ? setBinds({ id: existing?.id || '_new', provider }, binds) : {}) };
         const html = walletCard(tmp, 'tabindex="-1" data-static data-reveal');
         const box = $('#preview'); box.innerHTML = html; fixStack(box);
       };
@@ -1029,7 +1146,15 @@
         };
       };
       wireBgs();
-      ['#fValue', '#fLabel', '#fNotes'].forEach(s => $(s).addEventListener('input', preview));
+      ['#fValue', '#fLabel', '#fNotes', '#fCarrier'].forEach(s => $(s).addEventListener('input', preview));
+      const wireCar = () => { $('#carPicks').innerHTML = carHtml($('#fValue').value.trim()); };
+      $('#fValue').addEventListener('input', () => { if (type === 'phone' && !carPick) wireCar(); });
+      $('#carPicks').onclick = e => {
+        const b = e.target.closest('[data-car]'); if (!b) return;
+        carPick = b.dataset.car; wireCar(); $('#carCustomBox').hidden = carPick !== '*';
+        if (carPick === '*') $('#fCarrier').focus();
+        preview();
+      };
       $$('#typeSeg button').forEach(b => b.onclick = () => { type = b.dataset.v; repaint(); });
       $$('#provPills button').forEach(b => b.onclick = () => { provider = b.dataset.p; repaint(); });
       $('#viaPicks').onclick = e => {
@@ -1063,6 +1188,7 @@
         if (type === 'login') for (const m of autoBinds(provider, value)) if (!bind.includes(m)) bind.push(m);
         const data = { type, value, label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim() };
         if (type === 'phone' && esim) data.esim = true;
+        if (type === 'phone' && carVal()) data.carrier = carVal();
         if (type !== 'login' && apple) data.apple = true;
         if (type === 'login') data.provider = provider;
         if (bg && !pic) data.bg = bg;
@@ -1073,7 +1199,7 @@
         let id;
         if (existing) {
           Object.assign(existing, data);
-          if (!data.esim) delete existing.esim; if (!data.apple) delete existing.apple; if (!data.provider) delete existing.provider;
+          if (!data.esim) delete existing.esim; if (!data.carrier) delete existing.carrier; if (!data.apple) delete existing.apple; if (!data.provider) delete existing.provider;
           // a picture of this device's own replaces the official one here; the synced id goes so other devices show the colour
           if (!data.bg) delete existing.bg; if (!data.pic) delete existing.pic;
           if (type === 'login') setBinds(existing, bind);
@@ -1148,7 +1274,7 @@
   function idPicksHtml(sel) {
     // 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to: "QQ •••45 · 绑定 尾号 7553"
     const cell = i => { const lg = i.type === 'login', bt = lg ? bindTag(i) : '';
-      return `<button class="check-cell ${sel.has(i.id) ? 'on' : ''}${lg && bt ? ' nested' : ''}" data-id="${i.id}" style="--c:${i.color}">${lg ? `<span class="lg-glyph lg-${provOf(i)}" style="--g:${skin(i.color)}">${idGlyph(i)}</span>` : '<i></i>'}<span class="cell-main"><span class="cell-title">${esc(lg ? `${LOGIN[provOf(i)].name} ${display(i)}${bt ? ' · 绑定 ' + bt : ''}` : ttl(i))}${appleTag(i)}</span>${lg ? (i.label ? `<span class="cell-sub">${esc(lbl(i.label))}</span>` : '') : i.label ? `<span class="cell-sub">${esc(display(i))}</span>` : ''}</span>${ICON.tick}</button>`; };
+      return `<button class="check-cell ${sel.has(i.id) ? 'on' : ''}${lg && bt ? ' nested' : ''}" data-id="${i.id}" style="--c:${ic(i)}">${lg ? `<span class="lg-glyph lg-${provOf(i)}" style="--g:${skin(ic(i))}">${idGlyph(i)}</span>` : '<i></i>'}<span class="cell-main"><span class="cell-title">${esc(lg ? `${LOGIN[provOf(i)].name} ${display(i)}${bt ? ' · 绑定 ' + bt : ''}` : ttl(i))}${appleTag(i)}</span>${lg ? (i.label ? `<span class="cell-sub">${esc(lbl(i.label))}</span>` : '') : i.label ? `<span class="cell-sub">${esc(display(i))}</span>` : ''}</span>${ICON.tick}</button>`; };
     const sorted = state.identities.map((i, k) => [i, k]).filter(([i]) => KINDS.includes(i.type)).sort((x, y) => pickRank(x[0]) - pickRank(y[0]) || x[1] - y[1]).map(x => x[0]);
     const under = new Map(), loose = [];
     for (const i of sorted.filter(x => x.type === 'login')) { const b = viaOf(i); if (b) { if (!under.has(b.id)) under.set(b.id, []); under.get(b.id).push(i); } else loose.push(i); }
@@ -1174,7 +1300,7 @@
       if (!lg) return;
       const opts = state.identities.filter(x => x.type === 'email' || x.type === 'phone');
       $('#nVia').innerHTML = `<button class="check-cell ${nvia ? '' : 'on'}" data-v=""><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">不绑定</span></span>${ICON.tick}</button>` +
-        opts.map(x => `<button class="check-cell ${nvia === x.id ? 'on' : ''}" data-v="${x.id}" style="--c:${x.color}"><i></i><span class="cell-main"><span class="cell-title">${esc(ttl(x))}${appleTag(x)}</span><span class="cell-sub">${esc(typeName(x))}${x.label ? ' · ' + esc(display(x)) : ''}</span></span>${ICON.tick}</button>`).join('');
+        opts.map(x => `<button class="check-cell ${nvia === x.id ? 'on' : ''}" data-v="${x.id}" style="--c:${ic(x)}"><i></i><span class="cell-main"><span class="cell-title">${esc(ttl(x))}${appleTag(x)}</span><span class="cell-sub">${esc(typeName(x))}${x.label ? ' · ' + esc(display(x)) : ''}</span></span>${ICON.tick}</button>`).join('');
       $$('#nVia .check-cell').forEach(b => b.onclick = () => { nvia = b.dataset.v; $$('#nVia .check-cell').forEach(x => x.classList.toggle('on', x === b)); });
     };
     btn.onclick = () => { const box = $('#newIdBox'); box.hidden = !box.hidden; if (!box.hidden) { paint(); $('#nValue').focus(); } };
@@ -1578,7 +1704,7 @@
     const kinds = [['email', '邮箱'], ['phone', '手机号'], ['login', lgGroup()]].filter(([k]) => state.identities.some(i => i.type === k));
     kinds.sort((a, b) => (b[0] === ui.kind) - (a[0] === ui.kind));
     const row = i => `<div class="ord" data-oid="${i.id}">
-        <span class="ord-sw ${i.type === 'phone' ? 'sim' : ''}" style="--c:${i.color};--g:${skin(i.color)}">${isESim(i) ? '<b class="esim-t">eSIM</b>' : idGlyph(i)}</span>
+        <span class="ord-sw ${i.type === 'phone' ? 'sim' : ''}" style="--c:${ic(i)};--g:${skin(ic(i))}">${isESim(i) ? '<b class="esim-t">eSIM</b>' : idGlyph(i)}</span>
         <span class="ord-t"><b>${esc(ttl(i))}</b>${i.label ? `<small>${esc(display(i))}</small>` : ''}</span>
         <button class="ord-h" aria-label="拖动排序，可用上下方向键"><svg viewBox="0 0 24 24"><path d="M5 8h14M5 12h14M5 16h14"/></svg></button>
       </div>`;
@@ -1928,11 +2054,18 @@
     if (eye) { e.preventDefault(); e.stopPropagation(); return toggleReveal(eye.dataset.eye); }
     const menu = $('#menu');
     if (!e.target.closest('#menu,#menuBtn')) menu.classList.remove('open');
+    const addMenu = $('#addMenu');
+    if (!e.target.closest('#addMenu,#addBtn')) addMenu.classList.remove('open');
+    if (!e.target.closest('#ctxMenu')) closeCtx();
     const t = e.target.closest('button,a,[data-account],[data-identity]'); if (!t) return;
     const d = t.dataset;
+    if (d.ctxCopy) { closeCtx(); const a = accById(d.ctxCopy); if (a?.handle) navigator.clipboard.writeText(a.handle).then(() => toast('已复制账号名'), () => toast('复制失败')); return; }
+    if (t.closest('#ctxMenu')) closeCtx();
     if (t.classList.contains('round')) tapFx(t);
-    if (t.id === 'menuBtn') return menu.classList.toggle('open');
-    if (t.id === 'addBtn') return setTimeout(() => pickApps(ui.tab === 'home' ? cur()?.id : null), calm() ? 0 : 110);   // App first: the identity is picked (or made) in the next step
+    if (t.id === 'menuBtn') { addMenu.classList.remove('open'); return menu.classList.toggle('open'); }
+    // + asks what to add (identity or site / App); the 操作演示 still goes straight to the picker
+    if (t.id === 'addBtn') { menu.classList.remove('open'); if (!tourOn()) { placeAddMenu(); return addMenu.classList.toggle('open'); } return setTimeout(() => pickApps(ui.tab === 'home' ? cur()?.id : null), calm() ? 0 : 110); }
+    if (d.add) { addMenu.classList.remove('open'); return d.add === 'identity' ? identityForm(null, ui.kind) : pickApps(ui.tab === 'home' ? cur()?.id : null); }
     if (d.kind) return switchKind(d.kind);
     if (t.id === 'gridAdd') return pickApps(cur()?.id);
     if (t.id === 'openSearch') return setTimeout(openSpot, calm() ? 0 : 110);
@@ -2005,7 +2138,7 @@
     const typing = /INPUT|TEXTAREA/.test(document.activeElement?.tagName);
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSpot(); }
     else if (e.key === '/' && !typing) { e.preventDefault(); openSpot(); }
-    else if (e.key === 'Escape') { if ($('#spotLayer').classList.contains('show')) closeSpot(); else closeSheet(); $('#menu').classList.remove('open'); }
+    else if (e.key === 'Escape') { if ($('#spotLayer').classList.contains('show')) closeSpot(); else closeSheet(); $('#menu').classList.remove('open'); $('#addMenu').classList.remove('open'); }
     else if (!typing && ui.tab === 'home' && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
       const w = $('#wallet'), cards = $$('.wcard', w), c = cards[Math.max(0, Math.min(cards.length - 1, ui.active + (e.key === 'ArrowRight' ? 1 : -1)))];
       if (c) centerCard(w, c);
@@ -2028,6 +2161,32 @@
     if (rafTop) return;
     rafTop = requestAnimationFrame(() => { rafTop = 0; const on = scrollY > 30; if (on !== topOn) top.classList.toggle('scrolled', topOn = on); });
   }, { passive: true });
+  // the + popover hangs off the + button itself (wherever the header puts it), also after a resize or scroll
+  function placeAddMenu() {
+    const m = $('#addMenu'), b = $('#addBtn'); if (!m || !b) return;
+    const r = b.getBoundingClientRect();
+    m.style.position = 'fixed';
+    m.style.top = `${Math.round(r.bottom + 8)}px`;
+    m.style.right = `${Math.max(8, Math.round(document.documentElement.clientWidth - r.right))}px`;
+  }
+  addEventListener('resize', () => { if ($('#addMenu').classList.contains('open')) placeAddMenu(); closeCtx(); });
+  addEventListener('scroll', () => { if ($('#addMenu').classList.contains('open')) placeAddMenu(); closeCtx(); }, { passive: true });
+
+  // 全部 App rows: right-click / long-press for 复制账号名 / 编辑 / 删除 (删除 asks first and keeps 撤销)
+  function closeCtx() { const m = $('#ctxMenu'); if (m) m.classList.remove('open'); }
+  document.addEventListener('contextmenu', e => {
+    const row = e.target.closest('#siteList .reel[data-account]'); if (!row) return;
+    const a = accById(row.dataset.account); if (!a) return;
+    e.preventDefault();
+    let m = $('#ctxMenu');
+    if (!m) { m = document.createElement('div'); m.className = 'menu ctx-menu'; m.id = 'ctxMenu'; m.setAttribute('role', 'menu'); document.body.appendChild(m); }
+    m.innerHTML = (a.handle ? `<button data-ctx-copy="${a.id}">复制账号名</button>` : '') +
+      `<button data-edit-account="${a.id}">编辑</button><button class="destructive" data-del-account="${a.id}">删除</button>`;
+    const w = 200, h = m.children.length * 46;
+    m.style.left = `${Math.min(e.clientX, innerWidth - w - 8)}px`;
+    m.style.top = `${Math.min(e.clientY, innerHeight - h - 8)}px`;
+    requestAnimationFrame(() => m.classList.add('open'));
+  });
   addEventListener('resize', () => { Graph.resize(); if (geo) geo.ok = false; if (!rafCF) rafCF = requestAnimationFrame(coverflow); });
 
   // ---------- relationship map: identities on the left, apps on the right, threads between ----------
@@ -2071,14 +2230,14 @@
       const paths = [];
       for (const p of pos) for (const a of nodeAccs(p.ids)) {
         const y1 = p.y + CARD / 2, y2 = ay[a.id] + APP / 2, x1 = IN + L, mx = (x1 + R) / 2;
-        paths.push(`<path data-i="${p.i.id}" data-a="${a.id}" style="--c:${p.i.color}" d="M${x1} ${y1.toFixed(1)}C${mx} ${y1.toFixed(1)} ${mx} ${y2.toFixed(1)} ${R} ${y2.toFixed(1)}"/>`);
+        paths.push(`<path data-i="${p.i.id}" data-a="${a.id}" style="--c:${ic(p.i)}" d="M${x1} ${y1.toFixed(1)}C${mx} ${y1.toFixed(1)} ${mx} ${y2.toFixed(1)} ${R} ${y2.toFixed(1)}"/>`);
       }
       box.style.height = H + 'px';
       box.innerHTML = `<svg class="threads" viewBox="0 0 ${W} ${H}" style="width:${W}px;height:${H}px" aria-hidden="true">${paths.join('')}</svg>
         ${pos.map((p, k) => (k === 0 || brk.has(k)) ? `<span class="mgroup" style="top:${k ? p.y - 22 : 0}px">${p.i.type === 'phone' ? '手机号' : p.i.type === 'login' ? lgGroup() : '邮箱'}</span>` : '').join('')}
         ${pos.map(p => { const c = nodeAccs(p.ids).length, ap = p.ids.some(x => idById(x)?.apple === true), bt = p.i.type === 'login' ? bindTag(p.i) : '';
           // bindings (微信 → 手机号) are not threads: a small tag on the node says which number, the detail says the rest
-          return `<button class="mcard${p.i.type === 'phone' ? ' sim' : ''}" data-map-identity="${p.i.id}" style="top:${p.y}px;left:${IN}px;width:${L}px;--c:${p.i.color};--g:${skin(p.i.color)}"><span class="mk">${idGlyph(p.i)}<b>${c}</b>${ap ? `<em class="mtag apple" aria-label="Apple ID">${ICON.apple}</em>` : ''}${bt ? `<em class="mtag">${esc(bt)}</em>` : ''}</span><span class="mv">${esc(ttl(p.i))}</span>${p.i.label ? `<span class="ms">${esc(display(p.i))}</span>` : ''}</button>`; }).join('')}
+          return `<button class="mcard${p.i.type === 'phone' ? ' sim' : ''}" data-map-identity="${p.i.id}" style="top:${p.y}px;left:${IN}px;width:${L}px;--c:${ic(p.i)};--g:${skin(ic(p.i))}"><span class="mk">${idGlyph(p.i)}<b>${c}</b>${ap ? `<em class="mtag apple" aria-label="Apple ID">${ICON.apple}</em>` : ''}${bt ? `<em class="mtag">${esc(bt)}</em>` : ''}</span><span class="mv">${esc(ttl(p.i))}</span>${p.i.label ? `<span class="ms">${esc(display(p.i))}</span>` : ''}</button>`; }).join('')}
         ${apps.map(a => `<button class="mapp ${a.identityIds.length ? '' : 'loose'}" data-map-app="${a.id}" style="top:${ay[a.id]}px;left:${R}px;width:${AW}px">${favIcon(a)}<span class="mn">${esc(a.name)}${handle(a)}</span></button>`).join('')}`;
       built = dataVer + ':' + W;
       apply(); if (running) draw();
@@ -2296,7 +2455,7 @@
     const cloud = '<svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9a4 4 0 0 1-.5 9H7Z"/></svg>';
     if (Sync.on) {
       openSheet(`${closeX}<div class="sheet-body form">
-        <div class="form-hero sync-hero" style="--pc:#0a84ff"><img src="icon.png?v=4" class="icon lg" alt=""><b>加密同步已开启</b><p class="sync-state ${Sync.status.state}" id="syncState">${esc(syncLine())}</p></div>
+        <div class="form-hero sync-hero" style="--pc:#0a84ff"><img src="icon.png?v=5" class="icon lg" alt=""><b>加密同步已开启</b><p class="sync-state ${Sync.status.state}" id="syncState">${esc(syncLine())}</p></div>
         <div class="group">
           <button class="cell" id="syncNow"><span class="cell-main"><span class="cell-title tint">立即同步</span></span></button>
         </div>
@@ -2439,9 +2598,10 @@
     const g = c.getContext('2d'); g.scale(S, S);
     const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, light ? '#ffffff' : '#15151b'); bg.addColorStop(1, light ? '#eef0f6' : '#07070a');
     rr(g, 0, 0, W, H, 28); g.fillStyle = bg; g.fill(); g.save(); rr(g, 0, 0, W, H, 28); g.clip();
-    const acc = ids[0]?.color || '#0a84ff', gl = g.createRadialGradient(54, 0, 0, 54, 0, 330);
+    const tints = await Promise.all(ids.map(tintHex));
+    const acc = tints[0] || '#0a84ff', gl = g.createRadialGradient(54, 0, 0, 54, 0, 330);
     gl.addColorStop(0, acc + (light ? '40' : '73')); gl.addColorStop(1, acc + '00'); g.fillStyle = gl; g.fillRect(0, 0, W, H);
-    const logo = await loadImg('icon.png?v=4');
+    const logo = await loadImg('icon.png?v=5');
     let y = 22;
     if (logo) { g.save(); rr(g, 22, y, 40, 40, 10); g.clip(); g.drawImage(logo, 22, y, 40, 40); g.restore(); }
     g.fillStyle = fg; g.font = `700 22px ${FONT}`; g.textBaseline = 'alphabetic'; g.fillText('我的账号星图', 74, y + 22);
@@ -2458,7 +2618,7 @@
     for (const [n, i] of ids.entries()) {
       const list = lists[n], h = 14 + 22 + rows(list) * 42 + 10;
       const lg = g.createLinearGradient(22 + (W - 44) * .21, y, 22 + (W - 44) * .79, y + h);
-      for (const [col, at] of skinStops(i.color)) lg.addColorStop(at, col);
+      for (const [col, at] of skinStops(tints[n])) lg.addColorStop(at, col);
       rr(g, 22, y, W - 44, h, 20); g.fillStyle = lg; g.fill(); g.strokeStyle = 'rgba(255,255,255,.22)'; g.lineWidth = .6; g.stroke();
       const head = typeName(i) + (hide ? (i.label && !ui.hideNames ? ' · ' + i.label : '') : ' ' + maskValue(i));
       g.fillStyle = '#fff'; g.font = `600 13px ${FONT}`; const cnt = `→ ${list.length} 个 App`, cw = g.measureText(cnt).width;
@@ -2493,7 +2653,7 @@
       <div class="group" style="margin-top:16px"><label class="field switch-row"><span>隐藏所有账号</span><input type="checkbox" class="switch" id="shHide" checked></label></div>
       <p class="hint">打开时卡片上只有身份的种类和数量，不出现任何邮箱、手机号、QQ 号或微信号。</p>
       <div class="sec-title">包含哪些身份</div>
-      <div class="group" id="shIds">${withApps.map(i => `<button class="check-cell on" data-sh="${i.id}" style="--c:${i.color}"><i></i><span class="cell-main"><span class="cell-title">${esc(ttl(i))}</span><span class="cell-sub">${esc(typeName(i))} · ${accountsOf(i.id).length} 个 App</span></span>${ICON.tick}</button>`).join('')}</div>
+      <div class="group" id="shIds">${withApps.map(i => `<button class="check-cell on" data-sh="${i.id}" style="--c:${ic(i)}"><i></i><span class="cell-main"><span class="cell-title">${esc(ttl(i))}</span><span class="cell-sub">${esc(typeName(i))} · ${accountsOf(i.id).length} 个 App</span></span>${ICON.tick}</button>`).join('')}</div>
     </div>`, { kind: 'share' });
     const redraw = async () => {
       const n = ++seq, c = await drawShare(withApps.filter(i => chosen.has(i.id)), hide);
@@ -2565,7 +2725,7 @@
 
   paintTheme(); render(); Sync.init(); Sync.listeners.forEach(f => f());
   const first = cur();
-  $('#glow').style.setProperty('--accent', first ? first.color : '#3a3a3c'); glowColor = first ? first.color : '#3a3a3c';
+  $('#glow').style.setProperty('--accent', first ? ic(first) : '#3a3a3c'); glowColor = first ? ic(first) : '#3a3a3c';
   // one orchestrated entrance: the cards deal in from the right
   const W = $('#wallet'); W.style.scrollSnapType = 'none';
   const deal = $$('#wallet .wcard').map((c, k) => c.animate([{ translate: '60px 0', opacity: 0 }, { translate: '0 0', opacity: 1 }], { duration: 800, delay: 80 + k * 70, easing: 'cubic-bezier(.32,.72,0,1)', fill: 'backwards' }).finished);

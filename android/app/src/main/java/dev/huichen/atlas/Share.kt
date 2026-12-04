@@ -104,7 +104,7 @@ fun ShareSheet() {
               T(Store.title(i), 16f, lines = 1)
               T(kindName(i) + " · ${Store.accountsOf(i.id).size} 个 App", 12f, color = pal.secondary)
             }
-            Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp), tint = if (on) hex(i.color) else pal.secondary.copy(alpha = 0.5f))
+            Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp), tint = if (on) cardColor(i) else pal.secondary.copy(alpha = 0.5f))
           }
         }
         if (withApps.isEmpty()) T("还没有关联了 App 的身份。", 15f, color = pal.secondary, modifier = Modifier.padding(16.dp))
@@ -119,7 +119,7 @@ fun ShareCard(ids: List<Identity>, hideValues: Boolean) {
   val dark = pal.dark
   val fg = if (dark) Color.White else hex("#1c1c1e")
   val sub = if (dark) Color.White.copy(alpha = 0.62f) else hex("#3c3c43").copy(alpha = 0.7f)
-  val accent = hex(ids.firstOrNull()?.color ?: "#0a84ff")
+  val accent = hex(ids.firstOrNull()?.let { cardHex(it) } ?: "#0a84ff")
   val accs = Store.data.accounts.filter { a -> a.identityIds.any { x -> ids.any { it.id == x } } }
   val order = Store.cats
   val cats = accs.groupingBy { it.category }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { order.indexOf(it.key).let { k -> if (k < 0) Int.MAX_VALUE else k } })
@@ -153,7 +153,8 @@ fun ShareCard(ids: List<Identity>, hideValues: Boolean) {
         if (!hideValues) append(" " + maskValue(i))
         else if (i.label.isNotEmpty() && !Store.hideNames) append(" · " + i.label)
       }
-      Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).drawBehind { drawRect(skinBrush(i.color, size)) }
+      val skin = cardHex(i)
+      Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).drawBehind { drawRect(skinBrush(skin, size)) }
         .border(0.6.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(20.dp)).padding(14.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
           if (i.isLogin) LoginGlyph(i, 18.dp) else Icon(kindIcon(i), null, Modifier.size(17.dp), tint = Color.White)

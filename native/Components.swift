@@ -77,11 +77,16 @@ extension ShapeStyle where Self == GlassStyle { static var glass: GlassStyle { G
 /// render server. On iOS 17 and 18 (the releases before 26) the flat tint above stands in for it.
 /// Only put this on chrome and one-off surfaces — a live glass layer on every row of a long
 /// scroll view is a lot of backdrop sampling for something the eye won't see over a soft gradient.
+///
+/// 2.8.1: live glass only where a caller asks for it (`live: true`, the toast). With ~40 glass mini cards on
+/// 关系图 plus the wallet panels, iOS 27 betas flashed glass black/white when switching tabs, dimmed the screen
+/// and finally took the render server down (screen went off). Content panels now use the flat tint.
 struct LiquidPanel<S: Shape>: ViewModifier {
   let shape: S
   var interactive = false
+  var live = false
   @ViewBuilder func body(content: Content) -> some View {
-    if #available(iOS 26.0, *) {
+    if #available(iOS 26.0, *), live {
       content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     } else {
       content.background(.glass, in: shape)
@@ -89,8 +94,8 @@ struct LiquidPanel<S: Shape>: ViewModifier {
   }
 }
 extension View {
-  func liquidPanel<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
-    modifier(LiquidPanel(shape: shape, interactive: interactive))
+  func liquidPanel<S: Shape>(_ shape: S, interactive: Bool = false, live: Bool = false) -> some View {
+    modifier(LiquidPanel(shape: shape, interactive: interactive, live: live))
   }
 }
 
@@ -455,6 +460,8 @@ struct WalletCard: View {
     let shape = CardShape(sim: i.isPhone)
     // 卡片背景: a picture (own, if its file is on this device, else official) replaces the colour face and the poster
     let pic = CardPics.shared.image(for: i)
+    // the shadow under the card follows the cover (2.8)
+    let glow = cardTint(i)
     ZStack(alignment: .topLeading) {
       if let pic {
         // Color.clear takes the card's size; the picture fills it without growing the stack
@@ -519,7 +526,7 @@ struct WalletCard: View {
         .padding(.trailing, 14).padding(.bottom, 51)
       }
     }
-    .bakedShadow(shape, key: "card\(i.isPhone)\(i.color)", color: Color(hex: i.color).opacity(0.45), radius: 22, y: 14)
+    .bakedShadow(shape, key: "card\(i.isPhone)\(glow)", color: Color(hex: glow).opacity(0.45), radius: 22, y: 14)
   }
   func cardTitle(_ i: Identity) -> String {
     if i.isLogin { return i.label.isEmpty ? i.kindName : i.kindName + " · " + store.labelText(i.label) }
@@ -533,8 +540,9 @@ struct WalletCard: View {
     }
     let ap = i.isAppleID ? "Apple ID" : ""
     if i.isPhone {
-      let c = carrier(i.value)
-      let parts = [ap, (!c.isEmpty && !i.notes.contains(String(c.dropFirst(2)))) ? c : "", i.notes].filter { !$0.isEmpty }
+      let c = i.carrierShown
+      let short = c.hasPrefix("中国") ? String(c.dropFirst(2)) : c
+      let parts = [ap, (!c.isEmpty && !i.notes.contains(short)) ? c : "", i.notes].filter { !$0.isEmpty }
       return parts.isEmpty ? "手机号" : parts.joined(separator: " · ")
     }
     let parts = [ap, i.notes].filter { !$0.isEmpty }
@@ -584,12 +592,12 @@ struct IdentityCaps: View {
       if list.isEmpty { Text("未关联").font(.caption).foregroundStyle(.secondary) }
       ForEach(list) { i in
         HStack(spacing: 4) {
-          Circle().fill(Color(hex: i.color)).frame(width: 6, height: 6)
+          Circle().fill(Color(hex: cardTint(i))).frame(width: 6, height: 6)
           Text(store.title(i)).lineLimit(1)
         }
         .font(.system(size: 12, weight: .medium))
         .padding(.horizontal, 7).padding(.vertical, 3)
-        .background(Color(hex: i.color).opacity(0.16), in: Capsule())
+        .background(Color(hex: cardTint(i)).opacity(0.16), in: Capsule())
       }
     }
   }
@@ -645,4 +653,6 @@ enum Motion {
   static let smooth = Animation.spring(duration: 0.45, bounce: 0)
   static let gentle = Animation.spring(duration: 0.6, bounce: 0)
   static let tab = Animation.spring(duration: 0.4, bounce: 0)
+  /// 卡包 ⇄ 全部 App: the incoming page's slide + fade
+  static let tabSwitch = Animation.spring(duration: 0.3, bounce: 0)
 }

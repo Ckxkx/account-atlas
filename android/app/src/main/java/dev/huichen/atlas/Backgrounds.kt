@@ -11,7 +11,10 @@ import android.os.Build
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -20,7 +23,8 @@ import kotlin.math.roundToInt
 
 // Card backgrounds (docs/card-backgrounds.md): a wallet card can wear a picture instead of its colour.
 // identity.bg = an official picture (ships in the APK), identity.pic = the user's own picture by content id.
-// The colour stays everywhere else (map, glow, small cards); only the big wallet card face changes.
+// Only the big wallet card face shows the picture. Everything outside it that is derived from the card colour (glow,
+// shadows, chips, ticks, small cards, map threads, the form tint) follows the cover via CardTints (2.8).
 
 /** An official background: the repo root backgrounds/<id>.jpg, packaged as assets/backgrounds/<id>.jpg (build.gradle.kts). */
 data class OfficialBg(val id: String, val name: String) { val asset get() = "backgrounds/$id.jpg" }
@@ -99,6 +103,19 @@ object CardPics {
     }.getOrNull()
   }
 
+  /** The representative colour of a picture (CardTints), from a small decode of its file. Blocking: call on IO. */
+  internal fun tintOf(key: String): String? = runCatching {
+    val (kind, id) = key.split(':', limit = 2)
+    val o = BitmapFactory.Options().apply { inSampleSize = 16 }
+    val bmp = (if (kind == "pic") file(id).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path, o) }
+      else OfficialBackgrounds.byId(id)?.let { b -> app?.assets?.open(b.asset)?.use { BitmapFactory.decodeStream(it, null, o) } })
+      ?: return@runCatching null
+    val w = 32; val h = 20
+    val small = Bitmap.createScaledBitmap(bmp, w, h, true)
+    val px = IntArray(w * h); small.getPixels(px, 0, w, 0, 0, w, h)
+    pictureTint(px)
+  }.getOrNull()
+
   /** A photo from the Photo Picker → center-cropped to the card ratio, 1080 px wide, JPEG 82, stored. Returns its id,
    *  null when the picture can't be opened. EXIF rotation is applied (ImageDecoder does it itself on 28+). */
   suspend fun fromUri(ctx: Context, uri: Uri): String? {
@@ -156,3 +173,65 @@ object CardPics {
     return ByteArrayOutputStream().also { out.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }.toByteArray()
   }
 }
+
+/** One colour that stands for a picture (same recipe as pictureTint in app.js and Backgrounds.swift), from the downscaled
+ *  pixels: neutral when under 30 % of them are colourful (2.8.1: a few red pixels used to pull a grey photo to brown),
+ *  else the dominant hue (12 bins ± 1, weighted by saturation × brightness); brightness kept in 0.42–0.82. */
+fun pictureTint(argb: IntArray): String {
+  val hsv = FloatArray(3)
+  var nr = 0; var ng = 0; var nb = 0; var nn = 0
+  val bins = DoubleArray(12)
+  val cr = ArrayList<Int>(); val cbin = ArrayList<Int>(); val cw = ArrayList<Double>()
+  for (p in argb) {
+    val r = p shr 16 and 0xff; val g = p shr 8 and 0xff; val b = p and 0xff
+    android.graphics.Color.RGBToHSV(r, g, b, hsv)
+    if (hsv[1] >= 0.25f && hsv[2] >= 0.2f) {
+      val bin = (hsv[0] / 30f).toInt() % 12; val w = (hsv[1] * hsv[2]).toDouble()
+      cr.add(p); cbin.add(bin); cw.add(w); bins[bin] += w
+    } else { nr += r; ng += g; nb += b; nn++ }
+  }
+  if (cr.size < 0.3 * argb.size) {
+    if (nn == 0) return "#3a3a3c"
+    android.graphics.Color.RGBToHSV(nr / nn, ng / nn, nb / nn, hsv)
+    hsv[1] = minOf(hsv[1], 0.12f)
+  } else {
+    fun sc(i: Int) = bins[(i + 11) % 12] + bins[i] + bins[(i + 1) % 12]
+    val top = (0 until 12).maxByOrNull { sc(it) } ?: 0
+    var sr = 0.0; var sg = 0.0; var sb = 0.0; var sw = 0.0
+    for (k in cr.indices) {
+      val d = kotlin.math.abs(cbin[k] - top)
+      if (minOf(d, 12 - d) > 1) continue
+      val p = cr[k]; val w = cw[k]
+      sr += (p shr 16 and 0xff) * w; sg += (p shr 8 and 0xff) * w; sb += (p and 0xff) * w; sw += w
+    }
+    if (sw <= 0) return "#3a3a3c"
+    android.graphics.Color.RGBToHSV((sr / sw).roundToInt(), (sg / sw).roundToInt(), (sb / sw).roundToInt(), hsv)
+    hsv[1] = minOf(0.85f, hsv[1] * 1.25f + 0.05f)
+  }
+  hsv[2] = hsv[2].coerceIn(0.42f, 0.82f)
+  return String.format("#%06x", android.graphics.Color.HSVToColor(hsv) and 0xffffff)
+}
+
+/** The colour everything outside the card face uses (2.8): for a card wearing a picture, the picture's representative
+ *  colour; otherwise (and until it is ready) the card's own colour. Computed once per picture on IO, cached by
+ *  "pic:<id>" / "bg:<id>" for the process. Compose state, so the glow and chips change when it arrives. */
+object CardTints {
+  private val tints = mutableStateMapOf<String, String>()
+  /** asked for already: a picture that can't be read isn't decoded again every frame */
+  private val asked = ConcurrentHashMap<String, Boolean>()
+  private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+  fun hexFor(i: Identity): String {
+    val key = CardPics.keyFor(i) ?: return i.color
+    tints[key]?.let { return it }
+    if (asked.putIfAbsent(key, true) == null) scope.launch {
+      val c = CardPics.tintOf(key) ?: return@launch
+      withContext(Dispatchers.Main) { tints[key] = c }
+    }
+    return i.color
+  }
+}
+
+/** the card colour for glows, shadows, chips, ticks, threads and small cards: follows the cover (CardTints) */
+fun cardHex(i: Identity): String = CardTints.hexFor(i)
+fun cardColor(i: Identity): androidx.compose.ui.graphics.Color = hex(cardHex(i))

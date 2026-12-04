@@ -76,10 +76,13 @@ struct Identity: Codable, Identifiable, Hashable {
   var bg: String? = nil
   /// 卡片背景: the user's own picture by content id (first 32 hex of SHA-256 of its JPEG). At most one of bg / pic.
   var pic: String? = nil
+  /// phone only (2.8): the carrier the user picked (携号转网 etc.), JSON key "carrier". nil / empty = worked out from
+  /// the number. Written only when set. Not named `carrier` so the global carrier(_:) stays callable.
+  var carrierName: String? = nil
   /// fields from newer clients, written back untouched
   var extra: [String: JSONValue] = [:]
 
-  static let knownKeys: Set<String> = ["id", "type", "value", "label", "color", "notes", "updatedAt", "order", "esim", "provider", "via", "apple", "vias", "demo", "bg", "pic"]
+  static let knownKeys: Set<String> = ["id", "type", "value", "label", "color", "notes", "updatedAt", "order", "esim", "provider", "via", "apple", "vias", "demo", "bg", "pic", "carrier"]
 
   init(id: String = newID(), type: String, value: String, label: String = "", color: String, notes: String = "", esim: Bool = false, provider: String? = nil, via: String? = nil, apple: Bool = false) {
     self.id = id; self.type = type; self.value = value; self.label = label; self.color = color; self.notes = notes
@@ -111,6 +114,8 @@ struct Identity: Codable, Identifiable, Hashable {
     bg = (b?.isEmpty ?? true) ? nil : b
     let pc = try? c.decode(String.self, forKey: AnyKey("pic"))
     pic = (pc?.isEmpty ?? true) ? nil : pc
+    let cr = (try? c.decode(String.self, forKey: AnyKey("carrier")))?.trimmingCharacters(in: .whitespacesAndNewlines)
+    carrierName = (cr?.isEmpty ?? true) ? nil : cr
     extra = unknownFields(d, known: Identity.knownKeys)
   }
   func encode(to e: Encoder) throws {
@@ -132,6 +137,12 @@ struct Identity: Codable, Identifiable, Hashable {
     if demo == true { try c.encode(true, forKey: AnyKey("demo")) }
     if let bg, !bg.isEmpty { try c.encode(bg, forKey: AnyKey("bg")) }
     if let pic, !pic.isEmpty { try c.encode(pic, forKey: AnyKey("pic")) }
+    if let carrierName, !carrierName.isEmpty { try c.encode(carrierName, forKey: AnyKey("carrier")) }
+  }
+  /// phone: what the card shows as the carrier, the user's pick first, else from the number
+  var carrierShown: String {
+    let c = (carrierName ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    return c.isEmpty ? carrier(value) : c
   }
   /// 2.5: every email / phone id this 微信 / QQ is bound to, via first (union of via and vias, no repeats)
   var bindIDs: [String] {
@@ -242,6 +253,7 @@ func dupCount24(_ d: AtlasData) -> Int { dupGroups24(d).reduce(0) { $0 + $1.coun
       if keep.demo == true && o.demo != true { keep.demo = nil }   // merged with a real one: real
       if keep.order == nil { keep.order = o.order }
       if keep.bg == nil && keep.pic == nil { keep.bg = o.bg; keep.pic = o.pic }   // the kept card wears the other's picture if it had none
+      if keep.carrierName == nil { keep.carrierName = o.carrierName }
       for (k, v) in o.extra where keep.extra[k] == nil { keep.extra[k] = v }
       d.identities[kk] = keep
     }
@@ -498,14 +510,32 @@ func presetMatch(name: String, domain: String, byName: Bool) -> Preset? {
   return Presets.all.filter { d.hasSuffix("." + $0.domain) && n.contains(norm($0.name)) }.max { $0.domain.count < $1.domain.count }
 }
 
+/// 运营商 choices on the phone form (2.8); anything else the user types is 自定义
+let CARRIER_CHOICES = ["中国移动", "中国联通", "中国电信", "中国广电"]
+
+/// ITU country calling codes of two digits (1 and 7 are the one-digit ones; every other code has three digits)
+private let twoDigitCC: Set<String> = ["20","27","30","31","32","33","34","36","39","40","41","43","44","45","46","47","48","49","51","52","53","54","55","56","57","58","60","61","62","63","64","65","66","81","82","84","86","90","91","92","93","94","95","98"]
+/// the calling code at the start of the digits after "+" / "00"
+func callingCode(_ d: String) -> String {
+  guard let f = d.first else { return "" }
+  if f == "1" || f == "7" { return String(f) }
+  let two = String(d.prefix(2))
+  return twoDigitCC.contains(two) ? two : String(d.prefix(3))
+}
+
+/// mainland China carrier from the number prefix. A number written with "+" / "00" and a code other than 86 is
+/// never looked up in the mainland table ("+1 310 555 1234" is "+1", not 中国联通).
 func carrier(_ v: String) -> String {
-  var d = v.filter(\.isNumber)
-  if d.hasPrefix("0086") { d.removeFirst(4) } else if d.hasPrefix("86") && d.count == 13 { d.removeFirst(2) }
-  guard d.count == 11, d.hasPrefix("1") else {
-    let t = v.trimmingCharacters(in: .whitespaces)
-    if t.hasPrefix("+") { let cc = t.dropFirst().prefix(while: \.isNumber).prefix(3); if !cc.isEmpty && cc != "86" { return "+" + cc } }
-    return ""
-  }
+  let t = v.trimmingCharacters(in: .whitespacesAndNewlines)
+  var d = t.filter { $0.isASCII && $0.isNumber }
+  if t.hasPrefix("+") || t.hasPrefix("00") {
+    if t.hasPrefix("00") { d.removeFirst(min(2, d.count)) }
+    let cc = callingCode(d)
+    if cc.isEmpty { return "" }
+    if cc != "86" { return "+" + cc }
+    d.removeFirst(2)
+  } else if d.hasPrefix("86") && d.count == 13 { d.removeFirst(2) }
+  guard d.count == 11, d.hasPrefix("1") else { return "" }
   let p3 = String(d.prefix(3)), p4 = String(d.prefix(4))
   let mobile: Set<String> = ["134","135","136","137","138","139","147","148","150","151","152","157","158","159","172","178","182","183","184","187","188","195","197","198"]
   let unicom: Set<String> = ["130","131","132","145","146","155","156","166","167","171","175","176","185","186","196"]
@@ -531,6 +561,8 @@ struct Toast: Identifiable, Equatable {
 
 enum Route: Identifiable, Equatable {
   case identity(String), account(String), newIdentity(String), editIdentity(String), editAccount(String), picker(String?), settings
+  /// 存密码 for several entries added at once
+  case pwBatch([String])
   /// 2.5: a new 微信 / QQ already bound to this email / phone
   case newBound(String)
   case share
@@ -545,6 +577,7 @@ enum Route: Identifiable, Equatable {
     case .settings: return "s"
     case .newBound(let s): return "nb" + s
     case .share: return "sh"
+    case .pwBatch(let s): return "pb" + s.joined(separator: ",")
     }
   }
 }
@@ -607,6 +640,12 @@ final class Store {
   @ObservationIgnored private var realSnap: AtlasData? = nil
   /// 操作演示 step: add -> pick -> next -> who -> save -> map; nil = off
   var tourStep: String? = nil
+  /// a site / App was just added on its own: ask once whether to save its password on this device
+  var askPassword: String? = nil
+  /// open the 添加密码 field as soon as this account's detail shows
+  var pwAutoEdit: String? = nil
+  /// several entries were just added at once: offer to save their passwords (a short list)
+  var askPasswords: [String]? = nil
   var tourFirstRun = false
   var tourRects: [String: CGRect] = [:]
   /// the restore point offered in 设置 (demo | import | wipe | restore)
@@ -616,7 +655,10 @@ final class Store {
   var theme: String = UserDefaults.standard.string(forKey: "atlas.theme") ?? "dark" { didSet { UserDefaults.standard.set(theme, forKey: "atlas.theme") } }
   var activeID: String? = nil
   var route: Route? = nil
-  var toast: Toast? = nil
+  var toast: Toast? = nil {
+    // the 撤销 for a deleted entry is gone once its toast is (timed out, swiped away, tapped or replaced)
+    didSet { if !pwPending.isEmpty && oldValue?.id != toast?.id && toast?.id != pwPendingToast { flushPw() } }
+  }
   var demoFocus: String? = nil
   /// true when there was nothing saved on this device: the app starts empty and offers the sample data once
   var firstRun = false
@@ -631,6 +673,9 @@ final class Store {
   @ObservationIgnored private var seenA: [String: Account] = [:]
   @ObservationIgnored private var seenCats: [String]? = nil
   @ObservationIgnored private var undoSnap: AtlasData? = nil
+  /// deleted entries whose saved password waits until 撤销 is no longer possible (also kept on disk, so a quit app finishes it at launch)
+  @ObservationIgnored private var pwPending: [String] = []
+  @ObservationIgnored private var pwPendingToast: UUID? = nil
   private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("atlas.json")
   private let io = DispatchQueue(label: "atlas.persist", qos: .utility)
 
@@ -668,6 +713,7 @@ final class Store {
     migrate24()
     if hasReal && UserDefaults.standard.string(forKey: "atlas.merge24") != "no" { mergeAsk = dupCount24(data) }
     activeID = deck.first?.id
+    flushPw()   // a delete whose 撤销 window was cut short by quitting the app
     // decode every icon the first screens will show, off the main thread, before they're needed
     IconStore.shared.prefetch(data.accounts)
   }
@@ -724,6 +770,39 @@ final class Store {
   func undo() {
     guard let s = undoSnap else { return }
     data = s; save()
+  }
+
+  /// deletes entries with 撤销. Their saved passwords stay in the Keychain until the 撤销 can no longer happen,
+  /// then go (unless the entry came back).
+  func deleteAccounts(_ ids: [String], message: String = "已删除") {
+    flushPw()
+    let had = ids.filter { PwKeychain.has($0) }
+    mutate(message) { s in s.accounts.removeAll { ids.contains($0.id) } }
+    deferPw(had)
+  }
+  /// 2.8: deletes an identity with 撤销; its own saved password (email / login card) goes only once 撤销 can no
+  /// longer bring the card back, exactly like deleteAccounts.
+  func deleteIdentity(_ id: String, message: String = "已删除", _ f: (inout AtlasData) -> Void) {
+    flushPw()
+    let k = PwKeychain.identityKey(id)
+    let had = PwKeychain.has(k) ? [k] : []
+    mutate(message, f)
+    deferPw(had)
+  }
+  private func deferPw(_ had: [String]) {
+    guard !had.isEmpty else { return }
+    pwPending = had; pwPendingToast = toast?.id
+    UserDefaults.standard.set(had, forKey: "atlas.pwPending")
+    if toast == nil { flushPw() }
+  }
+  func flushPw() {
+    let ids = pwPending.isEmpty ? (UserDefaults.standard.stringArray(forKey: "atlas.pwPending") ?? []) : pwPending
+    pwPending = []; pwPendingToast = nil
+    UserDefaults.standard.removeObject(forKey: "atlas.pwPending")
+    guard !ids.isEmpty else { return }
+    let d = sandbox ? (realSnap ?? data) : data
+    let live = Set(d.accounts.map(\.id) + d.identities.map { PwKeychain.identityKey($0.id) })
+    for id in ids where !live.contains(id) { PwKeychain.delete(id) }
   }
 
   private static func plain(_ x: Identity) -> Identity { var y = x; y.updatedAt = nil; return y }

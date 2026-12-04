@@ -12,6 +12,9 @@ struct IdentityForm: View {
   @State private var color: String
   @State private var notes: String
   @State private var esim: Bool
+  /// 2.8 运营商: "" = 自动 (from the number), one of CARRIER_CHOICES, or "*" = 自定义 (carrierText)
+  @State private var carrierPick: String
+  @State private var carrierText: String
   @State private var apple: Bool
   @State private var provider: String
   /// 2.5: every email / phone it is bound to (a phone and the QQ mailbox, say)
@@ -37,6 +40,9 @@ struct IdentityForm: View {
     _color = State(initialValue: existing?.color ?? (t == "login" ? loginDefaultColor(p) : defaultColor))
     _notes = State(initialValue: existing?.notes ?? "")
     _esim = State(initialValue: existing?.esim == true)
+    let c0 = existing?.carrierName ?? ""
+    _carrierPick = State(initialValue: c0.isEmpty ? "" : CARRIER_CHOICES.contains(c0) ? c0 : "*")
+    _carrierText = State(initialValue: CARRIER_CHOICES.contains(c0) ? "" : c0)
     _apple = State(initialValue: existing?.apple == true)
     _provider = State(initialValue: p)
     _binds = State(initialValue: existing?.bindIDs ?? (presetVia.map { [$0] } ?? []))
@@ -74,6 +80,12 @@ struct IdentityForm: View {
     return idValueError(kindKey, trimmed) == nil
   }
   func isLoginSkin(_ c: String) -> Bool { LOGIN_SKINS.contains { $0.0 == c } }
+  /// the carrier the user picked (nil = 自动)
+  var carrierOut: String? {
+    guard type == "phone" else { return nil }
+    let c = (carrierPick == "*" ? carrierText : carrierPick).trimmingCharacters(in: .whitespacesAndNewlines)
+    return c.isEmpty ? nil : c
+  }
 
   var preview: Identity {
     var i = Identity(id: existing?.id ?? "_new", type: type, value: value.isEmpty ? sample : value, label: label, color: color, notes: notes,
@@ -81,6 +93,7 @@ struct IdentityForm: View {
     if isLogin { i.setBinds(binds) }
     i.order = existing?.order
     i.bg = savedBg; i.pic = pic.isEmpty ? nil : pic
+    i.carrierName = carrierOut
     return i
   }
 
@@ -129,6 +142,17 @@ struct IdentityForm: View {
           Section {
             Toggle("eSIM", isOn: $esim.animation(Motion.smooth))
           } footer: { Text("eSIM 没有实体卡，换手机时记得转移。") }
+          Section {
+            Picker("运营商", selection: $carrierPick.animation(Motion.smooth)) {
+              let auto = carrier(trimmed)
+              Text(auto.isEmpty ? "自动" : "自动（\(auto)）").tag("")
+              ForEach(CARRIER_CHOICES, id: \.self) { Text($0).tag($0) }
+              Text("自定义").tag("*")
+            }
+            if carrierPick == "*" {
+              TextField("运营商名称，例如 Google Fi", text: $carrierText).autocorrectionDisabled()
+            }
+          } footer: { Text("携号转网后号段看不出运营商，在这里改成实际的就行。") }
         }
         if isLogin {
           Section {
@@ -139,7 +163,7 @@ struct IdentityForm: View {
               } label: {
                 HStack(spacing: 12) {
                   IdentityGlyph(identity: i, size: 12).foregroundStyle(.white).frame(width: 36, height: 24)
-                    .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+                    .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
                   VStack(alignment: .leading, spacing: 1) {
                     HStack(spacing: 5) {
                       Text(store.title(i)).foregroundStyle(.primary).lineLimit(1)
@@ -149,7 +173,7 @@ struct IdentityForm: View {
                   }
                   Spacer()
                   Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
-                    .foregroundStyle(on ? Color(hex: i.color) : Color.secondary.opacity(0.5))
+                    .foregroundStyle(on ? Color(hex: cardTint(i)) : Color.secondary.opacity(0.5))
                 }
               }
               .sensoryFeedback(.selection, trigger: on)
@@ -216,7 +240,7 @@ struct IdentityForm: View {
         } header: { Text("备注") } footer: { Text("不要在这里填写密码。") }
       }
       .scrollContentBackground(.hidden)
-      .background(skinGradient(color).opacity(0.18).ignoresSafeArea())
+      .background(skinGradient(cardTint(preview)).opacity(0.18).ignoresSafeArea())
       .navigationTitle(existing == nil ? "新身份" : "编辑").navigationBarTitleDisplayMode(.inline)
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
@@ -298,6 +322,7 @@ struct IdentityForm: View {
           s.identities[k].type = type; s.identities[k].value = v; s.identities[k].label = label.trimmingCharacters(in: .whitespaces)
           s.identities[k].color = color; s.identities[k].notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
           s.identities[k].esim = (type == "phone" && esim) ? true : nil
+          s.identities[k].carrierName = carrierOut
           s.identities[k].apple = ap ? true : nil
           s.identities[k].provider = prov
           s.identities[k].demo = nil   // edited by the user: a sample card becomes theirs
@@ -311,6 +336,7 @@ struct IdentityForm: View {
                        esim: type == "phone" && esim, provider: prov, apple: ap)
       if isL { i.setBinds(bound) }
       i.bg = savedBg; i.pic = pic.isEmpty ? nil : pic
+      i.carrierName = carrierOut
       store.mutate("已添加") { s in
         s.identities.append(i)
       }
@@ -529,7 +555,7 @@ struct IdentityPicks: View {
       } label: {
         HStack(spacing: 12) {
           IdentityGlyph(identity: i, size: 12).foregroundStyle(.white).frame(width: 36, height: 24)
-            .background(skinGradient(i.color), in: CardShape(sim: i.isPhone))
+            .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
           VStack(alignment: .leading, spacing: 1) {
             HStack(spacing: 5) {
               Text(i.isLogin ? i.kindName + " " + store.display(i) + (bindTags(store.binds(i)).isEmpty ? "" : " · 绑定 " + bindTags(store.binds(i))) : store.title(i)).foregroundStyle(.primary).lineLimit(1)
@@ -539,7 +565,7 @@ struct IdentityPicks: View {
           }
           Spacer()
           Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
-            .foregroundStyle(on ? Color(hex: i.color) : Color.secondary.opacity(0.5))
+            .foregroundStyle(on ? Color(hex: cardTint(i)) : Color.secondary.opacity(0.5))
             .symbolEffect(.bounce, value: on)
         }
         .padding(.leading, nested ? 18 : 0)
@@ -945,6 +971,16 @@ struct PickerSheet: View {
       s.accounts.append(contentsOf: made)
     }
     IconStore.shared.prefetch(made)
+    // one new entry (not the 操作演示): offer to save its password once the sheet is gone
+    if made.count == 1 && store.tourStep == nil && !store.sandbox {
+      let st = store, id = made[0].id
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { if st.route == nil { st.askPassword = id } }
+    }
+    // several at once: offer the same, as a short list of the new entries
+    if made.count > 1 && store.tourStep == nil && !store.sandbox {
+      let st = store, ids = made.map(\.id)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { if st.route == nil { st.askPasswords = ids } }
+    }
     store.tourSaved()
     // App Store icons still downloading when 保存 was tapped: attach them to the new accounts when they land
     let late = made.compactMap { m in m.icon == nil ? storeFor[m.name.lowercased()].map { (m.id, $0) } : nil }

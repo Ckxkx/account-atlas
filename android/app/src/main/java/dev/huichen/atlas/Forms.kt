@@ -184,7 +184,7 @@ fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
         }
       }
       Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp).graphicsLayer { scaleX = sc; scaleY = sc },
-        tint = if (on) hex(i.color) else pal.secondary.copy(alpha = 0.5f))
+        tint = if (on) cardColor(i) else pal.secondary.copy(alpha = 0.5f))
     }
   }
   list.forEachIndexed { k, i -> if (k > 0) Divider(); row(i, k == 0) }
@@ -252,6 +252,10 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
   var color by remember { mutableStateOf(existing?.color ?: if (type0 == "login") providerColor("wechat") else defaultColor) }
   var notes by remember { mutableStateOf(existing?.notes ?: "") }
   var esim by remember { mutableStateOf(existing?.esim == true) }
+  // 2.8 运营商: "" = 自动 (from the number), one of CARRIER_CHOICES, or "*" = 自定义 (carrierText)
+  val car0 = existing?.carrierName?.trim().orEmpty()
+  var carrierPick by remember { mutableStateOf(if (car0.isEmpty()) "" else if (car0 in CARRIER_CHOICES) car0 else "*") }
+  var carrierText by remember { mutableStateOf(if (car0 in CARRIER_CHOICES) "" else car0) }
   var apple by remember { mutableStateOf(existing?.apple == true) }
   // card background: bg = official id ("" none); pic = an own picture that is on this device ("" none);
   // picKeep = the card's picture lives on another device (not here yet): kept as is unless the user picks something else
@@ -271,6 +275,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
   }
   val login = type == "login"
   val esimOut: Boolean? = if (type == "phone" && esim) true else null
+  val carrierOut: String? = if (type == "phone") (if (carrierPick == "*") carrierText else carrierPick).trim().ifEmpty { null } else null
   val appleOut: Boolean? = if (!login && apple) true else null
   val providerOut = if (login) provider else null
   // at most one of the two: an own picture (here or on another device) wins over an official one
@@ -284,7 +289,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
     type == "email" -> "name@example.com"
     else -> "+86 138 0000 0000"
   }
-  val preview = Identity(existing?.id ?: "_new", type, value.ifEmpty { sample }, label, color, notes, order = existing?.order, esim = esimOut, provider = providerOut, apple = appleOut, bg = bgOut, pic = picOut).withBinds(bindsOut)
+  val preview = Identity(existing?.id ?: "_new", type, value.ifEmpty { sample }, label, color, notes, order = existing?.order, esim = esimOut, provider = providerOut, apple = appleOut, bg = bgOut, pic = picOut, carrierName = carrierOut).withBinds(bindsOut)
   val dup = Store.existing(type, providerOut, value, existing?.id)
   val viaNewErr = if (login && addNew && viaNew.isNotBlank()) idValueError(if (viaNew.contains('@')) "email" else "phone", viaNew) else null
   val err = if (value.isBlank()) null else idValueError(if (login) provider else type, value)
@@ -303,14 +308,14 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
     if (existing != null) {
       Store.mutate("已保存") { s -> s.copy(identities = s.identities.map {
         // edited by the user: a sample card becomes theirs
-        if (it.id == existing.id) it.copy(type = type, value = v, label = label.trim(), color = color, notes = notes.trim(), esim = esimOut, apple = appleOut, provider = providerOut, demo = null, bg = bgOut, pic = picOut)
+        if (it.id == existing.id) it.copy(type = type, value = v, label = label.trim(), color = color, notes = notes.trim(), esim = esimOut, apple = appleOut, provider = providerOut, demo = null, bg = bgOut, pic = picOut, carrierName = carrierOut)
           .let { x -> if (login) x.withBinds(bound) else x }
         // a card that stops being an email / phone can no longer be what a login is bound to
         else if (type == "login" && existing.id in it.bindIds) it.withBinds(it.bindIds - existing.id) else it
       }) }
       Store.setKind(type, existing.id)
     } else {
-      val i = Identity(newID(), type, v, label.trim(), color, notes.trim(), esim = esimOut, provider = providerOut, apple = appleOut, bg = bgOut, pic = picOut).withBinds(if (login) bound else emptyList())
+      val i = Identity(newID(), type, v, label.trim(), color, notes.trim(), esim = esimOut, provider = providerOut, apple = appleOut, bg = bgOut, pic = picOut, carrierName = carrierOut).withBinds(if (login) bound else emptyList())
       Store.mutate("已添加") { s -> s.copy(identities = s.identities + i) }
       Store.setKind(type, i.id)
     }
@@ -325,7 +330,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
     }
   }
 
-  Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(hex(color).copy(alpha = 0.18f), Color.Transparent)))) {
+  Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(cardColor(preview).copy(alpha = 0.18f), Color.Transparent)))) {
     Column {
       SheetBar("取消", if (existing == null) "新身份" else "编辑", if (existing == null) "添加" else "保存", valid, onRight = ::save)
       FormScroll {
@@ -379,7 +384,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
                   if (i != null && i.label.isNotEmpty()) T(Store.display(i), 12f, color = pal.secondary)
                 }
                 Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp),
-                  tint = if (on) (i?.let { hex(it.color) } ?: pal.accent) else pal.secondary.copy(alpha = 0.5f))
+                  tint = if (on) (i?.let { cardColor(it) } ?: pal.accent) else pal.secondary.copy(alpha = 0.5f))
               }
             }
             opt(null, null, "不绑定")
@@ -389,6 +394,20 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
           }
         }
         if (type == "phone") FormGroup(null, "eSIM 没有实体卡，换手机时记得转移。") { switchRow("eSIM", esim) { esim = it } }
+        if (type == "phone") FormGroup("运营商", "携号转网后号段看不出运营商，在这里改成实际的就行。") {
+          val auto = carrier(value.trim())
+          val opts = listOf("" to (if (auto.isEmpty()) "自动" else "自动（$auto）")) + CARRIER_CHOICES.map { it to it } + listOf("*" to "自定义")
+          opts.forEachIndexed { n, (key, title) ->
+            if (n > 0) Divider()
+            val on = carrierPick == key
+            Row(Modifier.fillMaxWidth().press(1f) { hap(TICK); carrierPick = key }.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+              T(title, 16f, modifier = Modifier.weight(1f))
+              Icon(if (on) Icons.Filled.CheckCircle else Icons.Outlined.Circle, null, Modifier.size(24.dp),
+                tint = if (on) pal.accent else pal.secondary.copy(alpha = 0.5f))
+            }
+          }
+          if (carrierPick == "*") { Divider(); Field(carrierText, { carrierText = it }, "运营商名称，例如 Google Fi") }
+        }
         FormGroup("卡面") {
           // login cards also offer their brand skins (微信绿 / QQ 蓝 / Facebook 蓝)
           val swatches = (if (login || color in BRAND_SKINS.map { it.first }) BRAND_SKINS else emptyList()) + SKINS
@@ -757,6 +776,9 @@ fun PickerSheet(presetIdentity: String?) {
         if (Store.account(a.id)?.icon == null) { Store.data = Store.data.copy(accounts = Store.data.accounts.map { if (it.id == a.id && it.icon == null) it.copy(icon = ic) else it }); Store.save() }
       }
     }
+    // one new entry (not the 操作演示): offer to save its password; several at once: the same, as a short list
+    if (made.size == 1 && !Tour.on && !Store.sandbox) Store.askPassword = made[0].id
+    if (made.size > 1 && !Tour.on && !Store.sandbox) Store.askPasswords = made.map { it.id }
     Store.pop()
     Tour.saved()
   }
