@@ -17,6 +17,9 @@ import UniformTypeIdentifiers
 /// - Saving needs no authentication (the item is written, never read); reading always does.
 enum PwKeychain {
   static let service = "dev.huichen.atlas.pw"
+  /// 2.8: an email (or 微信 / QQ / Facebook) card's own password sits under "identity.<identity id>", so it can never
+  /// share a Keychain item with an account id. Same rules: this device only, never in the data / sync / backup.
+  static func identityKey(_ id: String) -> String { "identity." + id }
 
   private static func base(_ id: String) -> [String: Any] {
     [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,

@@ -262,10 +262,21 @@
     if (k !== ui.kind) { ui.kind = k; localStorage.setItem('atlas.kind', k); }
     const d = deck(); ui.active = focusId ? Math.max(0, d.findIndex(i => i.id === focusId)) : 0;
   }
-  // mainland China carrier from the number prefix
+  // ITU calling codes of two digits (1 and 7 are the one-digit ones; every other code has three)
+  const CC2 = new Set('20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98'.split(' '));
+  const callingCode = d => !d ? '' : /^[17]/.test(d) ? d[0] : CC2.has(d.slice(0, 2)) ? d.slice(0, 2) : d.slice(0, 3);
+  // mainland China carrier from the number prefix. A number written with + / 00 and a code other than 86 is never
+  // looked up in the mainland table (+1 310 555 1234 is "+1", not 中国联通).
   function carrier(v) {
-    const d = v.replace(/\D/g, '').replace(/^0086|^86(?=1\d{10}$)/, '');
-    if (!/^1\d{10}$/.test(d)) { const m = v.trim().match(/^\+(\d{1,3})/); return m && m[1] !== '86' ? `+${m[1]}` : ''; }
+    const t = String(v || '').trim(); let d = t.replace(/\D/g, '');
+    if (/^(\+|00)/.test(t)) {
+      if (t.startsWith('00')) d = d.slice(2);
+      const cc = callingCode(d);
+      if (!cc) return '';
+      if (cc !== '86') return `+${cc}`;
+      d = d.slice(2);
+    } else if (/^861\d{10}$/.test(d)) d = d.slice(2);
+    if (!/^1\d{10}$/.test(d)) return '';
     const p3 = d.slice(0, 3), p4 = d.slice(0, 4);
     if (/^(13[4-9]|147|148|15[0-27-9]|172|178|18[2-478]|195|197|198)$/.test(p3) && p4 !== '1349') return '中国移动';
     if (/^(13[0-2]|145|146|15[56]|16[67]|17[156]|18[56]|196)$/.test(p3)) return '中国联通';
@@ -273,6 +284,9 @@
     if (p3 === '192') return '中国广电';
     return '';
   }
+  // 2.8: what the card shows, the user's own pick (携号转网 etc.) first, else from the number
+  const CARRIERS = ['中国移动', '中国联通', '中国电信', '中国广电'];
+  const carrierOf = i => (typeof i.carrier === 'string' && i.carrier.trim()) || carrier(i.value);
   const CHIP = '<svg class="chip" viewBox="0 0 40 30" aria-hidden="true"><rect x=".5" y=".5" width="39" height="29" rx="6"/><path d="M13 .5v9M27 .5v9M13 20.5v9M27 20.5v9M.5 10h12.5c2 0 2 10 0 10H.5M39.5 10H27c-2 0-2 10 0 10h12.5M13 15h14"/></svg>';
   // an eSIM has no physical card: a quiet outlined tag stands in for the gold chip
   const ESIM = '<span class="esim" aria-label="eSIM">eSIM</span>';
@@ -585,13 +599,13 @@
   function walletCard(i, extra = '') {
     const accs = accountsOf(i.id), n = accs.length;
     const stack = accs.slice(0, 4).map(a => favIcon(a)).join('');
-    const sim = i.type === 'phone', car = sim ? carrier(i.value) : '';
+    const sim = i.type === 'phone', car = sim ? carrierOf(i) : '', carShort = car.startsWith('中国') ? car.slice(2) : car;
     const lg = i.type === 'login', via = lg ? viaOf(i) : null;
     const kind = lg ? `${idGlyph(i)}${esc(LOGIN[provOf(i)].name)}${i.label ? `<small class="wc-lbl">${esc(lbl(i.label))}</small>` : ''}`
       : `${sim ? (isESim(i) ? ESIM : CHIP) : ICON.email}${esc(i.label ? lbl(i.label) : (sim ? '手机号' : '邮箱'))}${i.apple === true ? `<span class="wc-apple" aria-label="Apple ID">${ICON.apple}</span>` : ''}`;
     const nb = lg ? bindsOf(i).length : 0;
     const note = lg ? (via ? `绑定 ${ttl(via)}${nb > 1 ? ` 等 ${nb} 个` : ''}` : i.notes || LOGIN[provOf(i)].name)
-      : [i.apple === true ? 'Apple ID' : '', sim ? [car && !(i.notes || '').includes(car.slice(2)) ? car : '', i.notes].filter(Boolean).join(' · ') || (i.apple === true ? '' : '手机号') : i.notes || (i.apple === true ? '' : '邮箱')].filter(Boolean).join(' · ');
+      : [i.apple === true ? 'Apple ID' : '', sim ? [car && !(i.notes || '').includes(carShort) ? car : '', i.notes].filter(Boolean).join(' · ') || (i.apple === true ? '' : '手机号') : i.notes || (i.apple === true ? '' : '邮箱')].filter(Boolean).join(' · ');
     const bg = bgSrc(i);
     return `<button class="wcard ${sim ? 'sim' : ''}${lg ? ' login lg-' + provOf(i) : ''}${bg ? ' has-bg' : ''}" ${extra} data-identity="${i.id}" style="--c:${ic(i)};--g:${skin(i.color)}">
       ${bg ? `<img class="wc-bg" src="${esc(bg)}" alt="" decoding="async">` : poster(accs.slice().sort((a, b) => b.createdAt - a.createdAt), 9)}
@@ -1021,6 +1035,12 @@
     let touched = !!existing && !(i.type === 'login' && i.color === LOGIN[provider].color);
     // card background: bg = official id ('' none); pic = this device's own picture ('' none)
     let bg = existing?.bg || '', pic = existing ? picUrl(existing.pic) : '', picKeep = existing?.pic && !pic ? existing.pic : '';
+    // 2.8 运营商: '' = 自动 (from the number), one of CARRIERS, or the user's own text ('*' while 自定义 is picked)
+    const car0 = typeof i.carrier === 'string' ? i.carrier.trim() : '';
+    let carPick = !car0 ? '' : CARRIERS.includes(car0) ? car0 : '*', carCustom = carPick === '*' ? car0 : '';
+    const carHtml = (val = i.value) => { const auto = carrier(val) || '未识别';
+      return [['', `自动`, auto], ...CARRIERS.map(c => [c, c, '']), ['*', '自定义', '其他运营商或虚拟运营商']].map(([v, t, sub]) =>
+        `<button class="check-cell ${carPick === v ? 'on' : ''}" data-car="${v}"><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">${esc(t)}</span>${sub ? `<span class="cell-sub">${esc(sub)}</span>` : ''}</span>${ICON.tick}</button>`).join(''); };
     const PH = { email: ['地址', 'name@example.com', 'email'], phone: ['号码', '+86 138 0000 0000', 'tel'] };
     const ph = () => type === 'login' ? [LOGIN[provider].field, LOGIN[provider].ph, 'text'] : PH[type];
     const palette = () => { const p = type === 'login' ? [LOGIN.wechat.color, LOGIN.qq.color, LOGIN.facebook.color, ...COLORS] : [...COLORS]; if (!p.includes(color)) p.unshift(color); return p; };
@@ -1051,6 +1071,10 @@
         <div id="esimBox" ${type === 'phone' ? '' : 'hidden'}>
           <div class="group" style="margin-top:16px"><label class="field switch-row"><span>eSIM</span><input type="checkbox" class="switch" id="fEsim" ${esim ? 'checked' : ''}></label></div>
           <p class="hint">eSIM 没有实体卡，换手机时记得转移。</p>
+          <div class="sec-title">运营商</div>
+          <div class="group" id="carPicks">${carHtml()}</div>
+          <div class="group" id="carCustomBox" style="margin-top:8px" ${carPick === '*' ? '' : 'hidden'}><div class="field"><label>运营商</label><input id="fCarrier" value="${esc(carCustom)}" placeholder="例如 Google Fi、小米移动" autocorrect="off" spellcheck="false"></div></div>
+          <p class="hint">携号转网后号段看不出运营商，在这里改成实际的就行。</p>
         </div>
         <div id="viaBox" ${type === 'login' ? '' : 'hidden'}>
           <div class="sec-title">绑定的手机号/邮箱（可多选）</div>
@@ -1068,8 +1092,9 @@
         <p class="hint">不要在这里填写密码。</p>
       </div>`, { kind: 'form' });
     setTimeout(() => {
+      const carVal = () => carPick === '*' ? ($('#fCarrier')?.value || '').trim() : carPick;
       const preview = () => {
-        const tmp = { _bg: pic || officialBg(bg), id: existing?.id || '_new', type, value: $('#fValue').value.trim() || ph()[1].split(' 或')[0], label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim(), ...(type === 'phone' && esim ? { esim: true } : {}), ...(type !== 'login' && apple ? { apple: true } : {}), ...(type === 'login' ? setBinds({ id: existing?.id || '_new', provider }, binds) : {}) };
+        const tmp = { _bg: pic || officialBg(bg), id: existing?.id || '_new', type, value: $('#fValue').value.trim() || ph()[1].split(' 或')[0], label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim(), ...(type === 'phone' && esim ? { esim: true } : {}), ...(type === 'phone' && carVal() ? { carrier: carVal() } : {}), ...(type !== 'login' && apple ? { apple: true } : {}), ...(type === 'login' ? setBinds({ id: existing?.id || '_new', provider }, binds) : {}) };
         const html = walletCard(tmp, 'tabindex="-1" data-static data-reveal');
         const box = $('#preview'); box.innerHTML = html; fixStack(box);
       };
@@ -1093,7 +1118,15 @@
         };
       };
       wireBgs();
-      ['#fValue', '#fLabel', '#fNotes'].forEach(s => $(s).addEventListener('input', preview));
+      ['#fValue', '#fLabel', '#fNotes', '#fCarrier'].forEach(s => $(s).addEventListener('input', preview));
+      const wireCar = () => { $('#carPicks').innerHTML = carHtml($('#fValue').value.trim()); };
+      $('#fValue').addEventListener('input', () => { if (type === 'phone' && !carPick) wireCar(); });
+      $('#carPicks').onclick = e => {
+        const b = e.target.closest('[data-car]'); if (!b) return;
+        carPick = b.dataset.car; wireCar(); $('#carCustomBox').hidden = carPick !== '*';
+        if (carPick === '*') $('#fCarrier').focus();
+        preview();
+      };
       $$('#typeSeg button').forEach(b => b.onclick = () => { type = b.dataset.v; repaint(); });
       $$('#provPills button').forEach(b => b.onclick = () => { provider = b.dataset.p; repaint(); });
       $('#viaPicks').onclick = e => {
@@ -1127,6 +1160,7 @@
         if (type === 'login') for (const m of autoBinds(provider, value)) if (!bind.includes(m)) bind.push(m);
         const data = { type, value, label: $('#fLabel').value.trim(), color, notes: $('#fNotes').value.trim() };
         if (type === 'phone' && esim) data.esim = true;
+        if (type === 'phone' && carVal()) data.carrier = carVal();
         if (type !== 'login' && apple) data.apple = true;
         if (type === 'login') data.provider = provider;
         if (bg && !pic) data.bg = bg;
@@ -1137,7 +1171,7 @@
         let id;
         if (existing) {
           Object.assign(existing, data);
-          if (!data.esim) delete existing.esim; if (!data.apple) delete existing.apple; if (!data.provider) delete existing.provider;
+          if (!data.esim) delete existing.esim; if (!data.carrier) delete existing.carrier; if (!data.apple) delete existing.apple; if (!data.provider) delete existing.provider;
           // a picture of this device's own replaces the official one here; the synced id goes so other devices show the colour
           if (!data.bg) delete existing.bg; if (!data.pic) delete existing.pic;
           if (type === 'login') setBinds(existing, bind);

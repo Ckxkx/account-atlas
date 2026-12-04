@@ -1,6 +1,7 @@
 package dev.huichen.atlas
 
 import kotlinx.serialization.KSerializer
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.descriptors.PrimitiveKind
 import kotlinx.serialization.descriptors.PrimitiveSerialDescriptor
@@ -66,7 +67,12 @@ data class Identity(
   /** The user's own picture: first 32 hex of SHA-256 of its JPEG (CardPics). The picture itself stays on the device
    *  (WebDAV carries it encrypted); a card whose picture isn't here shows bg / the colour. Written only when set. */
   val pic: String? = null,
+  /** 2.8, phone only: the carrier the user picked (携号转网 etc.). null / blank = worked out from the number.
+   *  Written only when set. Builds before 2.8 drop the key when they rewrite this card. */
+  @SerialName("carrier") val carrierName: String? = null,
 ) {
+  /** phone: what the card shows as the carrier, the user's pick first, else from the number */
+  val carrierShown: String get() = carrierName?.trim()?.takeIf { it.isNotEmpty() } ?: carrier(value)
   /** 2.5: every email / phone id this 微信 / QQ is bound to, via first (union of via and vias, no repeats) */
   val bindIds: List<String> get() {
     val out = ArrayList<String>()
@@ -163,6 +169,7 @@ object Migrate24 {
         if (keep.order == null && o.order != null) keep = keep.copy(order = o.order)
         if (keep.demo == true && o.demo != true) keep = keep.copy(demo = null)   // merged with a real one: real
         if (keep.bg == null && keep.pic == null && (o.bg != null || o.pic != null)) keep = keep.copy(bg = o.bg, pic = o.pic)   // the background goes along too
+        if (keep.carrierName == null && o.carrierName != null) keep = keep.copy(carrierName = o.carrierName)
       }
       byId[keep.id] = keep
     }
@@ -393,6 +400,7 @@ fun decodeAtlas(text: String): AtlasData {
     if (x.demo == false) x = x.copy(demo = null)
     if (x.bg != null && x.bg!!.isBlank()) x = x.copy(bg = null)
     if (x.pic != null && x.pic!!.isBlank()) x = x.copy(pic = null)
+    if (x.carrierName != null && x.carrierName!!.isBlank()) x = x.copy(carrierName = null)
     x
   }, accounts = d.accounts.map { a ->
     var x = a
@@ -491,14 +499,31 @@ fun presetMatch(name: String, domain: String, byName: Boolean): Preset? {
   return Presets.all.filter { d.endsWith("." + it.domain) && n.contains(norm(it.name)) }.maxByOrNull { it.domain.length }
 }
 
+/** 运营商 choices on the phone form (2.8); anything else the user types is 自定义 */
+val CARRIER_CHOICES = listOf("中国移动", "中国联通", "中国电信", "中国广电")
+
+/** ITU country calling codes of two digits (1 and 7 are the one-digit ones; every other code has three digits) */
+private val twoDigitCC = setOf("20","27","30","31","32","33","34","36","39","40","41","43","44","45","46","47","48","49","51","52","53","54","55","56","57","58","60","61","62","63","64","65","66","81","82","84","86","90","91","92","93","94","95","98")
+/** the calling code at the start of the digits after "+" / "00" */
+fun callingCode(d: String): String {
+  val f = d.firstOrNull() ?: return ""
+  if (f == '1' || f == '7') return f.toString()
+  return if (d.take(2) in twoDigitCC) d.take(2) else d.take(3)
+}
+
+/** Mainland China carrier from the number prefix. A number written with "+" / "00" and a code other than 86 is
+ *  never looked up in the mainland table ("+1 310 555 1234" is "+1", not 中国联通). */
 fun carrier(v: String): String {
-  var d = v.filter { it.isDigit() }
-  if (d.startsWith("0086")) d = d.drop(4) else if (d.startsWith("86") && d.length == 13) d = d.drop(2)
-  if (d.length != 11 || !d.startsWith("1")) {
-    val t = v.trim()
-    if (t.startsWith("+")) { val cc = t.drop(1).takeWhile { it.isDigit() }.take(3); if (cc.isNotEmpty() && cc != "86") return "+$cc" }
-    return ""
-  }
+  val t = v.trim()
+  var d = t.filter { it in '0'..'9' }
+  if (t.startsWith("+") || t.startsWith("00")) {
+    if (t.startsWith("00")) d = d.drop(2)
+    val cc = callingCode(d)
+    if (cc.isEmpty()) return ""
+    if (cc != "86") return "+$cc"
+    d = d.drop(2)
+  } else if (d.startsWith("86") && d.length == 13) d = d.drop(2)
+  if (d.length != 11 || !d.startsWith("1")) return ""
   val p3 = d.take(3); val p4 = d.take(4)
   val mobile = setOf("134","135","136","137","138","139","147","148","150","151","152","157","158","159","172","178","182","183","184","187","188","195","197","198")
   val unicom = setOf("130","131","132","145","146","155","156","166","167","171","175","176","185","186","196")

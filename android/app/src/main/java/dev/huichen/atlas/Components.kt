@@ -312,8 +312,9 @@ fun footNote(i: Identity): String {
   }
   val ap = if (i.isAppleID) "Apple ID" else ""
   if (i.isPhone) {
-    val c = carrier(i.value)
-    val parts = listOf(ap, if (c.isNotEmpty() && !i.notes.contains(c.drop(2))) c else "", i.notes).filter { it.isNotEmpty() }
+    val c = i.carrierShown
+    val short = if (c.startsWith("中国")) c.drop(2) else c
+    val parts = listOf(ap, if (c.isNotEmpty() && !i.notes.contains(short)) c else "", i.notes).filter { it.isNotEmpty() }
     return if (parts.isEmpty()) "手机号" else parts.joinToString(" · ")
   }
   val parts = listOf(ap, i.notes).filter { it.isNotEmpty() }
