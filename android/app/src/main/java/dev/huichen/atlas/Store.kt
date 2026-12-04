@@ -222,6 +222,18 @@ object Store {
     flushPw()
     val had = ids.filter { PwVault.has(it) }
     mutate(message) { s -> s.copy(accounts = s.accounts.filter { it.id !in ids }) }
+    deferPw(had)
+  }
+  /** 2.8: deletes an identity with 撤销; its own saved password (email / login card) goes only once 撤销 can no
+   *  longer bring the card back, exactly like deleteAccounts. */
+  fun deleteIdentity(id: String, message: String = "已删除") {
+    flushPw()
+    val k = PwVault.identityKey(id)
+    val had = if (PwVault.has(k)) listOf(k) else emptyList()
+    mutate(message) { s -> s.withoutIdentity(id) }
+    deferPw(had)
+  }
+  private fun deferPw(had: List<String>) {
     if (had.isEmpty()) return
     pwPending = had; pwPendingToast = toast?.id
     prefs.edit().putStringSet("atlas.pwPending", had.toSet()).apply()
@@ -232,7 +244,8 @@ object Store {
     val ids = pwPending.ifEmpty { prefs.getStringSet("atlas.pwPending", emptySet())?.toList() ?: emptyList() }
     pwPending = emptyList(); pwPendingToast = null
     prefs.edit().remove("atlas.pwPending").apply()
-    val live = realData().accounts.map { it.id }.toSet()
+    val r = realData()
+    val live = (r.accounts.map { it.id } + r.identities.map { PwVault.identityKey(it.id) }).toSet()
     ids.filter { it !in live }.forEach { PwVault.delete(it) }
   }
 

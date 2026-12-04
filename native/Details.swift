@@ -27,6 +27,8 @@ struct IdentityDetail: View {
               Text(i.notes).frame(maxWidth: .infinity, alignment: .leading).padding(14)
                 .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
             }
+            // 2.8: an email (or 微信 / QQ / Facebook) card can keep its own password, on this device only
+            if i.type == "email" || i.isLogin { PasswordSection(accountId: PwKeychain.identityKey(i.id)) }
             links(i)
             section((i.isLogin ? "用它登录的 " : "用它注册或绑定的 ") + "\(accs.count) 个网站与 App")
             VStack(spacing: 8) {
@@ -49,7 +51,7 @@ struct IdentityDetail: View {
         .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
         .confirmationDialog("删除 \(store.title(i))？", isPresented: $askDelete, titleVisibility: .visible) {
           Button("删除", role: .destructive) {
-            store.mutate("已删除") { s in
+            store.deleteIdentity(i.id) { s in
               s.identities.removeAll { $0.id == i.id }
               for k in s.accounts.indices { s.accounts[k].identityIds.removeAll { $0 == i.id } }
               // login cards bound to it just lose the binding
@@ -58,7 +60,7 @@ struct IdentityDetail: View {
             store.setKind(store.kind)
             dismiss()
           }
-        } message: { Text(accs.isEmpty ? "删除后可以撤销。" : "它会从 \(accs.count) 个网站与 App 的记录里移除，这些网站本身会保留。") }
+        } message: { Text((accs.isEmpty ? "删除后可以撤销。" : "它会从 \(accs.count) 个网站与 App 的记录里移除，这些网站本身会保留。") + (PwKeychain.has(PwKeychain.identityKey(i.id)) ? "保存在这台设备上的密码也会一起删除（撤销可以找回）。" : "")) }
       }
     }
   }

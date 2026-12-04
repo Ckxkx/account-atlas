@@ -535,8 +535,9 @@ struct WalletCard: View {
     }
     let ap = i.isAppleID ? "Apple ID" : ""
     if i.isPhone {
-      let c = carrier(i.value)
-      let parts = [ap, (!c.isEmpty && !i.notes.contains(String(c.dropFirst(2)))) ? c : "", i.notes].filter { !$0.isEmpty }
+      let c = i.carrierShown
+      let short = c.hasPrefix("中国") ? String(c.dropFirst(2)) : c
+      let parts = [ap, (!c.isEmpty && !i.notes.contains(short)) ? c : "", i.notes].filter { !$0.isEmpty }
       return parts.isEmpty ? "手机号" : parts.joined(separator: " · ")
     }
     let parts = [ap, i.notes].filter { !$0.isEmpty }

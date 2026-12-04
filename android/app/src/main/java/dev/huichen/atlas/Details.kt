@@ -114,6 +114,8 @@ fun IdentityDetail(id: String) {
       SectionLabel("备注")
       T(i.notes, 16f, modifier = Modifier.padding(horizontal = 20.dp).fillMaxWidth().glass(RoundedCornerShape(16.dp)).padding(14.dp))
     }
+    // 2.8: an email (or 微信 / QQ / Facebook) card can keep its own password, on this device only
+    if (i.type == "email" || i.isLogin) PasswordSection(PwVault.identityKey(i.id))
     if (i.isLogin) {
       // every email / phone this 微信 / QQ is bound to (2.5: can be several, e.g. a phone and the QQ mailbox)
       val binds = Store.bindsOf(i)
@@ -151,8 +153,8 @@ fun IdentityDetail(id: String) {
       }
     }
   }
-  if (askDelete) Confirm("删除 ${Store.title(i)}？", if (accs.isEmpty()) "删除后可以撤销。" else "它会从 ${accs.size} 个网站与 App 的记录里移除，这些网站本身会保留。", "删除", { askDelete = false }) {
-    Store.mutate("已删除") { s -> s.withoutIdentity(i.id) }
+  if (askDelete) Confirm("删除 ${Store.title(i)}？", (if (accs.isEmpty()) "删除后可以撤销。" else "它会从 ${accs.size} 个网站与 App 的记录里移除，这些网站本身会保留。") + (if (PwVault.has(PwVault.identityKey(i.id))) "保存在这台设备上的密码也会一起删除（撤销可以找回）。" else ""), "删除", { askDelete = false }) {
+    Store.deleteIdentity(i.id)
     Store.setKind(Store.kind)
     Store.dropRoutes(i.id)   // this sheet and any other sheet still open on it (e.g. 关系图 → App → back to it)
   }

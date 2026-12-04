@@ -165,6 +165,9 @@ object PwVault {
   private var clip: SecretClip? = null
   /** bumped on every change, so rows that read has() recompose */
   var version by mutableIntStateOf(0); private set
+  /** 2.8: an email (or 微信 / QQ / Facebook) card's own password is kept under "identity.<identity id>", so it can
+   *  never share a slot (or a GCM AAD) with an account id. Same rules: this device only, never in the data. */
+  fun identityKey(id: String) = "identity.$id"
 
   fun init(ctx: Context) {
     if (blobs == null) blobs = PrefsBlobs(ctx.applicationContext)
