@@ -58,6 +58,7 @@ struct SitesView: View {
       .environment(\.defaultMinListRowHeight, 0)
       .animation(Motion.smooth, value: cat)
       .scrollIndicators(.hidden)
+      .tabContentEnter(1)
       .navigationTitle("网站与 App")
       .searchable(text: $query, prompt: "搜索名称、域名、账号名")
       .toolbar { TopButtons() }

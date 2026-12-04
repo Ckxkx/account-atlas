@@ -19,6 +19,7 @@ struct WalletView: View {
         }
       }
       .scrollIndicators(.hidden)
+      .tabContentEnter(0)
       .background(Glow().ignoresSafeArea())
       .toolbar { TopButtons() }
     }

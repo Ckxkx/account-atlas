@@ -187,7 +187,7 @@ private struct UpdateHeader: View {
   let installed: String
   var body: some View {
     VStack(spacing: 0) {
-      Image(uiImage: UIImage(named: "AppIcon60x60") ?? UIImage(systemName: "app.fill")!)
+      Image(uiImage: UIImage(named: "LogoStar") ?? UIImage(systemName: "app.fill")!)
         .resizable().frame(width: 76, height: 76).clipShape(RoundedRectangle(cornerRadius: 17, style: .continuous))
       Text("账号星图").font(.system(size: 20, weight: .semibold)).padding(.top, 12)
       Text("当前版本 " + (VersionCmp.isRelease(installed) ? installed : "测试版")).font(.system(size: 14)).foregroundStyle(.secondary).padding(.top, 4)

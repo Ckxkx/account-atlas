@@ -97,7 +97,7 @@ struct ShareCard: View {
     let accent = Color(hex: ids.first.map { cardTint($0) } ?? "#0a84ff")
     VStack(alignment: .leading, spacing: 14) {
       HStack(spacing: 12) {
-        Image(uiImage: UIImage(named: "AppIcon60x60") ?? UIImage(systemName: "rectangle.stack.fill")!)
+        Image(uiImage: UIImage(named: "LogoStar") ?? UIImage(systemName: "rectangle.stack.fill")!)
           .resizable().frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         VStack(alignment: .leading, spacing: 2) {
           Text("我的账号星图").font(.system(size: 22, weight: .bold)).foregroundStyle(fg)

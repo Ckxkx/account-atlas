@@ -653,4 +653,6 @@ enum Motion {
   static let smooth = Animation.spring(duration: 0.45, bounce: 0)
   static let gentle = Animation.spring(duration: 0.6, bounce: 0)
   static let tab = Animation.spring(duration: 0.4, bounce: 0)
+  /// 卡包 ⇄ 全部 App: the incoming page's slide + fade
+  static let tabSwitch = Animation.spring(duration: 0.3, bounce: 0)
 }

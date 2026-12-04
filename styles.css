@@ -608,6 +608,15 @@ html[data-theme=light] .theme-btn .sun path{transform:rotate(45deg) scale(.6)}
 .view.active.from-r{animation-name:viewInR}.view.active.from-l{animation-name:viewInL}
 @keyframes viewInR{from{opacity:0;transform:translateX(26px)}to{opacity:1;transform:none}}
 @keyframes viewInL{from{opacity:0;transform:translateX(-26px)}to{opacity:1;transform:none}}
+/* 卡包 ⇄ 全部 App (and 关系图): short directional slide + cross-fade. The new view comes in (.3s spring) while the
+   old one, pinned where it was on screen (position:fixed, rect set in setTab, clipped at the bottom of the screen;
+   fixed so its slide never counts as page overflow), slides the other way and fades out */
+.view.active.from-r,.view.active.from-l{animation-duration:.3s}
+.view.leaving{display:block;content-visibility:visible;position:fixed;z-index:0;margin:0;overflow:clip;pointer-events:none;
+  animation:viewOutL .24s cubic-bezier(.4,0,1,1) both}
+.view.leaving.to-r{animation-name:viewOutR}
+@keyframes viewOutL{to{opacity:0;transform:translateX(-26px)}}
+@keyframes viewOutR{to{opacity:0;transform:translateX(26px)}}
 .tabbar button svg{transition:transform .45s var(--bounce)}
 .tabbar button.active svg{transform:translateY(-1px) scale(1.08)}
 .tabbar button:active svg{transform:scale(.82)}
