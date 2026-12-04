@@ -197,7 +197,7 @@ fun SettingsMain(go: (String) -> Unit) {
         Divider()
         // 2.7 可更换图标 (launcher may take a few seconds to redraw the home-screen icon)
         Box {
-          SettingRow(Icons.Outlined.Apps, "App 图标", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "默认", 17f, color = pal.secondary) }) { iconMenu = true }
+          SettingRow(Icons.Outlined.Apps, "App 图标", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "星轨", 17f, color = pal.secondary) }) { iconMenu = true }
           DropdownMenu(iconMenu, { iconMenu = false }, Modifier.align(Alignment.TopEnd)) {
             AppIcon.options.forEach { (k, n) ->
               DropdownMenuItem({ Text(n) }, { iconMenu = false; AppIcon.set(ctx, k); appIcon = AppIcon.current(ctx) })

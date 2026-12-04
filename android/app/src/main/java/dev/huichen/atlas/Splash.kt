@@ -32,18 +32,19 @@ import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.sin
 
-/** 启动画面「星图点亮」: the system splash (icon on the page colour) hands over to this overlay at the same
+/** 启动画面 (经典 icon: 「星图点亮」): the system splash (icon on the page colour) hands over to this overlay at the same
  *  size and place; thin constellation lines and small stars draw outward from the icon while it settles
  *  (0.92 → 1, soft glow), then everything fades into the first screen. ≤ 1.2 s, a tap skips it.
  *  Not shown with the 应用锁 on (the lock screen comes first), with animations turned off, or for the CI
  *  screenshot launches; dialogs (更新, 合并, 上次意外退出) wait until it is gone.
- *  星轨 icon: 「星轨划过」 instead — three orbits tilted like the icon's sweep around it, comet heads with fading
+ *  星轨 icon (the default since 2.8): 「星轨划过」 instead — three orbits tilted like the icon's sweep around it, comet heads with fading
  *  tails that leave their small stars lit, same timing and rules. */
 object Splash {
   var on by mutableStateOf(false)
-  /** 星轨 is the current App 图标 (AppIcon): the 「星轨划过」 variant, else 「星图点亮」. Its system launch screen
-   *  already shows the matching icon (StarActivity's theme), so both overlays start with the icon in place. */
-  var star = false
+  /** 星轨 (2.8 default) unless the App 图标 is 「经典」 (AppIcon): the 「星轨划过」 variant, else 「星图点亮」. The system
+   *  launch screen already shows the matching icon (ClassicActivity's theme for 经典), so both overlays start with
+   *  the icon in place. */
+  var star = true
 
   /** animations off in 开发者选项 / 无障碍 (remove animations) */
   fun reduceMotion(ctx: Context): Boolean =
@@ -160,6 +161,6 @@ fun LaunchSplash() {
       }
     }
     val s = 0.92f + 0.08f * draw.value
-    Image(painterResource(if (Splash.star) R.drawable.atlas_rounded_icon_star else R.drawable.atlas_rounded_icon), null, Modifier.size(Splash.ICON_DP.dp).graphicsLayer { scaleX = s; scaleY = s })
+    Image(painterResource(if (Splash.star) R.drawable.atlas_rounded_icon else R.drawable.atlas_rounded_icon_classic), null, Modifier.size(Splash.ICON_DP.dp).graphicsLayer { scaleX = s; scaleY = s })
   }
 }

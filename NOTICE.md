@@ -24,9 +24,10 @@ redistributed builds:
 |---|---|
 | `logo.svg` | Web logo / favicon |
 | `icon.png`, `icon-512.png` | Web app / PWA icons, README logo |
-| `android/icon-src/icon-1024.png` | Android launcher icon source |
-| `res/mipmap-*/ic_launcher*` (generated at build time from the file above) | Android launcher icons |
-| `ios/Assets.xcassets/AppIcon.appiconset/icon-1024.png` | iOS app icon |
+| `android/icon-src/icon-star-1024.png`, `android/icon-src/icon-star.svg`, `docs/logo-star.png` | 「星轨」 logo / Android launcher icon source |
+| `android/icon-src/icon-classic-1024.png` | 「经典」 (old 星图) Android launcher icon source |
+| `res/mipmap-*/ic_launcher*`, `res/drawable-nodpi/atlas_*` (generated at build time from the files above) | Android launcher / in-app icons |
+| `ios/Assets.xcassets/AppIcon*.appiconset/`, `LaunchIcon*.imageset/`, `LogoStar.imageset/` | iOS app icons, launch and in-app logo |
 | `docs/wechat-reward.jpg` | The author's personal WeChat reward QR code |
 
 This also covers any copy, resized or recoloured version of these files,

@@ -28,7 +28,7 @@ class AtlasWidget : AppWidgetProvider() {
 
     private fun open(ctx: Context): PendingIntent {
       // the same launch as the home-screen icon: back to the running app, or a fresh start
-      // through the enabled launcher alias, so the launch screen shows the chosen App 图标 (默认 / 星轨)
+      // through the enabled launcher alias, so the launch screen shows the chosen App 图标 (星轨 / 经典)
       val i = Intent().setComponent(AppIcon.launcher(ctx)).setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
       return PendingIntent.getActivity(ctx, 0, i, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

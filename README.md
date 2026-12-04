@@ -64,7 +64,7 @@ GitHub 下载慢的话，可以从 huichen.dev/downloads 下载：[Atlas.apk](ht
 
 ## 自己运行 / 构建
 - 网页版：`python3 -m http.server 8080`，打开 `http://localhost:8080`
-- 安卓版：`cd android && ./gradlew assembleRelease`（JDK 17 + Android SDK）；没有配置签名密钥（`ATLAS_KEYSTORE`）时会自动用调试密钥签名。启动图标只有一个源文件 `android/icon-src/icon-1024.png`，换图后重新构建即可
+- 安卓版：`cd android && ./gradlew assembleRelease`（JDK 17 + Android SDK）；没有配置签名密钥（`ATLAS_KEYSTORE`）时会自动用调试密钥签名。启动图标的源文件是 `android/icon-src/icon-star-1024.png`（「星轨」，可选的「经典」图标是 `icon-classic-1024.png`），换图后重新构建即可
 - iOS 版：需要 macOS + Xcode，用 `swiftc` 编译 `native/*.swift`，步骤见 `.github/workflows/ios.yml`
 - 推送到 `main` 后，GitHub Actions 只做构建检查：`web.yml` 部署网页版，`android.yml` / `ios.yml` 构建 APK 和 IPA（放在 Actions 产物里，不发 Release）。发版只在打版本标签时进行，规则见 [RELEASING.md](RELEASING.md)
 
@@ -91,7 +91,7 @@ GitHub 下载慢的话，可以从 huichen.dev/downloads 下载：[Atlas.apk](ht
 代码采用 [GPL-3.0](LICENSE)，版权所有 © 2026 Ckxkx（阿chen）。
 - ✅ 可以：使用、修改、二次创作、再分发，包括商用
 - ⚠️ 条件：分发修改版或衍生作品时，必须同样以 GPL-3.0 开源、公开完整源码，并保留版权和许可声明
-- ❌ 例外：项目自己的 Logo 和应用图标（`logo.svg`、`icon.png`、`icon-512.png`、安卓 `android/icon-src/icon-1024.png` 及生成的启动图标、iOS `AppIcon`）不在 GPL 范围内，保留所有权利。二次创作请换成你自己的 Logo 和图标
+- ❌ 例外：项目自己的 Logo 和应用图标（`logo.svg`、`icon.png`、`icon-512.png`、安卓 `android/icon-src/` 里的图标源文件及生成的启动图标、iOS `AppIcon`）不在 GPL 范围内，保留所有权利。二次创作请换成你自己的 Logo 和图标
 - `icons/` 下的第三方网站、App 图标归各自所有者
 
 详见 [NOTICE](NOTICE.md)。之前发布的版本沿用发布时附带的许可。

@@ -2,18 +2,19 @@ import SwiftUI
 import UIKit
 
 /// 启动画面, two variants picked by the current App 图标:
-/// - 默认 「星图点亮」: thin constellation lines and small stars draw outward from the icon while it settles
-///   (0.92 → 1, soft glow), then everything fades into the first screen.
-/// - 星轨 「星轨划过」: three orbits tilted like the one on the 星轨 icon sweep around it, each a comet head with a
-///   fading tail that leaves its small stars lit; the icon settles the same way with a soft cool glow.
+/// - 星轨 (默认, 2.8) 「星轨划过」: three orbits tilted like the one on the 星轨 icon sweep around it, each a comet
+///   head with a fading tail that leaves its small stars lit; the icon settles (0.92 → 1) with a soft cool glow.
+/// - 经典 「星图点亮」: thin constellation lines and small stars draw outward from the icon while it settles
+///   (soft glow), then everything fades into the first screen.
 /// The static launch screen (Info.plist UILaunchScreen) is only LaunchBackground, no icon: it cannot follow an
-/// alternate icon, so an icon there would flash the 默认 artwork for 星轨 users. Both overlays fade the right icon
+/// alternate icon, so an icon there would flash the primary artwork for 经典 users. Both overlays fade the right icon
 /// in (0.22 s) at the launch icon's size and place. ≤ 1.2 s, a tap skips it, Reduce Motion skips the animation.
 /// Not shown with the 应用锁 on (the lock screen comes first) or for the CI launches; the update / merge alerts
 /// wait until it is gone.
 enum LaunchSplash {
-  /// 星轨 is the current App 图标 (Settings.swift, alternate icon AppIconStar)
-  static var star: Bool { UIApplication.shared.alternateIconName == "AppIconStar" }
+  /// 星轨 is the current App 图标 unless 经典 (alternate icon AppIconClassic) was chosen in Settings.swift; the 2.7
+  /// alternate AppIconStar is 星轨 too
+  static var star: Bool { UIApplication.shared.alternateIconName != "AppIconClassic" }
   /// the icon's size on the launch screen (LaunchIcon is 128 pt)
   static let icon: CGFloat = 128
   /// read once at launch, straight from UserDefaults (same keys as AppLock and the CI launch arguments)
@@ -188,7 +189,7 @@ struct LaunchSplashView: View {
           ConstellationDots(t: t, radius: 5.2).fill(stars).opacity(0.35)
           ConstellationDots(t: t, radius: 2.4).fill(dark ? AnyShapeStyle(Color.white) : AnyShapeStyle(stars))
         }
-        Image(uiImage: UIImage(named: star ? "LaunchIconStar" : "LaunchIcon") ?? UIImage(named: "LaunchIcon") ?? UIImage())
+        Image(uiImage: UIImage(named: star ? "LaunchIcon" : "LaunchIconClassic") ?? UIImage(named: "LaunchIcon") ?? UIImage())
           .resizable().interpolation(.high)
           .frame(width: LaunchSplash.icon, height: LaunchSplash.icon)
           .scaleEffect(s)

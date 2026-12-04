@@ -502,7 +502,7 @@
   let toastTimer;
   function toast(msg, action) {
     const t = $('#toast');
-    t.innerHTML = `<img class="ti" src="icon.png?v=4" alt=""><span class="tx"><span class="tn">账号星图</span><span class="tt">${esc(msg)}</span></span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
+    t.innerHTML = `<img class="ti" src="icon.png?v=5" alt=""><span class="tx"><span class="tn">账号星图</span><span class="tt">${esc(msg)}</span></span>${action ? `<button>${esc(action.label)}</button>` : ''}`;
     if (action) t.querySelector('button').onclick = () => { action.fn(); t.classList.remove('show'); };
     t.classList.add('show');
     clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), action ? 4500 : 2200);
@@ -651,7 +651,7 @@
     renderSeg();
     w.innerHTML = d.map(i => walletCard(i)).join('') +
       (state.identities.length ? `<button class="wcard ghost ${ui.kind === 'phone' ? 'sim' : ''}" data-new="identity" data-type="${ui.kind}"><div>${ICON.plus}添加${word}</div></button>`
-        : `<button class="wcard ghost first" data-new="identity"><img src="icon.png?v=4" alt=""><b>从一个邮箱或手机号开始</b><span>每张卡片记着它注册、绑定过的网站与 App</span><em>${ICON.plus}添加</em></button>`);
+        : `<button class="wcard ghost first" data-new="identity"><img src="icon.png?v=5" alt=""><b>从一个邮箱或手机号开始</b><span>每张卡片记着它注册、绑定过的网站与 App</span><em>${ICON.plus}添加</em></button>`);
     fixStack(w);
     $('#dots').innerHTML = [...d, 0].map((_, k) => `<i class="${k === ui.active ? 'on' : ''}"></i>`).join('');
     ui.active = Math.min(ui.active, d.length);
@@ -900,6 +900,23 @@
     $$('#tabbar button').forEach((b, k) => b.classList.toggle('active', k === idx));
     th.style.transform = `translateX(${idx * 100}%)`;
     if (!calm()) th.animate([{ scale: '1 1' }, { scale: `${1 + .16 * Math.abs(idx - from)} 1.14`, offset: .35 }, { scale: '.97 .96', offset: .7 }, { scale: '1 1' }], { duration: 620, easing: 'cubic-bezier(.32,.72,0,1)' });
+    // the old view stays on screen for a moment, fixed where it was, and slides / fades out the other way while
+    // the new one comes in (compositor-only: transform + opacity; skipped with reduced motion)
+    const out = $('.view.active');
+    $$('.view.leaving').forEach(v => { v.classList.remove('leaving', 'to-l', 'to-r'); delete v.dataset.leave; v.style.top = v.style.left = v.style.width = v.style.height = ''; });
+    if (out && !calm()) {
+      const r = out.getBoundingClientRect(), st = out.style;
+      st.top = r.top + 'px'; st.left = r.left + 'px'; st.width = r.width + 'px'; st.height = Math.max(0, innerHeight - r.top) + 'px';
+      out.classList.add('leaving', idx > from ? 'to-l' : 'to-r');
+      const tok = out.dataset.leave = String(Date.now() + Math.random());
+      const done = e => {
+        if (e && e.target !== out) return;   // animationend bubbles up from the cards inside
+        out.removeEventListener('animationend', done);
+        if (out.dataset.leave !== tok || out.classList.contains('active')) return;
+        out.classList.remove('leaving', 'to-l', 'to-r'); st.top = st.left = st.width = st.height = '';
+      };
+      out.addEventListener('animationend', done); setTimeout(done, 400);
+    }
     $$('.view').forEach(v => { const on = v.dataset.view === tab; v.classList.toggle('active', on); v.classList.toggle('from-r', on && idx > from); v.classList.toggle('from-l', on && idx < from); });
     $('#topTitle').textContent = { home: '账号', sites: '网站与 App', graph: '关系图' }[tab];
     scrollTo(0, 0);
@@ -2438,7 +2455,7 @@
     const cloud = '<svg viewBox="0 0 24 24"><path d="M7 18a4.5 4.5 0 0 1-.6-8.96A6 6 0 0 1 18 9a4 4 0 0 1-.5 9H7Z"/></svg>';
     if (Sync.on) {
       openSheet(`${closeX}<div class="sheet-body form">
-        <div class="form-hero sync-hero" style="--pc:#0a84ff"><img src="icon.png?v=4" class="icon lg" alt=""><b>加密同步已开启</b><p class="sync-state ${Sync.status.state}" id="syncState">${esc(syncLine())}</p></div>
+        <div class="form-hero sync-hero" style="--pc:#0a84ff"><img src="icon.png?v=5" class="icon lg" alt=""><b>加密同步已开启</b><p class="sync-state ${Sync.status.state}" id="syncState">${esc(syncLine())}</p></div>
         <div class="group">
           <button class="cell" id="syncNow"><span class="cell-main"><span class="cell-title tint">立即同步</span></span></button>
         </div>
@@ -2584,7 +2601,7 @@
     const tints = await Promise.all(ids.map(tintHex));
     const acc = tints[0] || '#0a84ff', gl = g.createRadialGradient(54, 0, 0, 54, 0, 330);
     gl.addColorStop(0, acc + (light ? '40' : '73')); gl.addColorStop(1, acc + '00'); g.fillStyle = gl; g.fillRect(0, 0, W, H);
-    const logo = await loadImg('icon.png?v=4');
+    const logo = await loadImg('icon.png?v=5');
     let y = 22;
     if (logo) { g.save(); rr(g, 22, y, 40, 40, 10); g.clip(); g.drawImage(logo, 22, y, 40, 40); g.restore(); }
     g.fillStyle = fg; g.font = `700 22px ${FONT}`; g.textBaseline = 'alphabetic'; g.fillText('我的账号星图', 74, y + 22);
