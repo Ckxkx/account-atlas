@@ -244,7 +244,7 @@ struct ToastView: View {
         }
       }
       .padding(.horizontal, 14).padding(.vertical, 11)
-      .liquidPanel(RoundedRectangle(cornerRadius: 24, style: .continuous))
+      .liquidPanel(RoundedRectangle(cornerRadius: 24, style: .continuous), live: true)
       .bakedShadow(RoundedRectangle(cornerRadius: 24, style: .continuous), key: "toast", color: .black.opacity(0.25), radius: 20, y: 8)
       .padding(.horizontal, 14)
       .transition(.move(edge: .top).combined(with: .opacity))

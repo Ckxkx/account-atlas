@@ -128,11 +128,8 @@ struct KindSwitch: View {
     // iOS 26: a glass track with a plain tinted thumb. 2.8.1: the old interactive glass thumb, nested in the
     // glass track inside a GlassEffectContainer and moved with matchedGeometryEffect, made the system glass
     // renderer loop and crash (flicker, black screen) on iOS 27 betas when switching 邮箱 / 手机号.
-    if #available(iOS 26.0, *) {
-      bar(glass: true)
-    } else {
-      bar(glass: false)
-    }
+    // 2.8.1: no live glass on the track either (see LiquidPanel)
+    bar(glass: false)
   }
 
   func bar(glass: Bool) -> some View {

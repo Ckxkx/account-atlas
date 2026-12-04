@@ -77,11 +77,16 @@ extension ShapeStyle where Self == GlassStyle { static var glass: GlassStyle { G
 /// render server. On iOS 17 and 18 (the releases before 26) the flat tint above stands in for it.
 /// Only put this on chrome and one-off surfaces — a live glass layer on every row of a long
 /// scroll view is a lot of backdrop sampling for something the eye won't see over a soft gradient.
+///
+/// 2.8.1: live glass only where a caller asks for it (`live: true`, the toast). With ~40 glass mini cards on
+/// 关系图 plus the wallet panels, iOS 27 betas flashed glass black/white when switching tabs, dimmed the screen
+/// and finally took the render server down (screen went off). Content panels now use the flat tint.
 struct LiquidPanel<S: Shape>: ViewModifier {
   let shape: S
   var interactive = false
+  var live = false
   @ViewBuilder func body(content: Content) -> some View {
-    if #available(iOS 26.0, *) {
+    if #available(iOS 26.0, *), live {
       content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
     } else {
       content.background(.glass, in: shape)
@@ -89,8 +94,8 @@ struct LiquidPanel<S: Shape>: ViewModifier {
   }
 }
 extension View {
-  func liquidPanel<S: Shape>(_ shape: S, interactive: Bool = false) -> some View {
-    modifier(LiquidPanel(shape: shape, interactive: interactive))
+  func liquidPanel<S: Shape>(_ shape: S, interactive: Bool = false, live: Bool = false) -> some View {
+    modifier(LiquidPanel(shape: shape, interactive: interactive, live: live))
   }
 }
 
