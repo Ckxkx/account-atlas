@@ -120,9 +120,18 @@ final class CardPics {
       let hsv = rgbToHSV(nr / nn, ng / nn, nb / nn)
       hh = hsv.0; ss = min(hsv.1, 0.12); vv = hsv.2
     } else {
-      let top = (0..<12).max { bins[($0 + 11) % 12] + bins[$0] + bins[($0 + 1) % 12] < bins[($1 + 11) % 12] + bins[$1] + bins[($1 + 1) % 12] } ?? 0
+      var top = 0, best = -1.0
+      for i in 0..<12 {
+        let sc: Double = bins[(i + 11) % 12] + bins[i] + bins[(i + 1) % 12]
+        if sc > best { best = sc; top = i }
+      }
       var sr = 0.0, sg = 0.0, sb = 0.0, sw = 0.0
-      for c in cols where min(abs(c.3 - top), 12 - abs(c.3 - top)) <= 1 { sr += c.0 * c.4; sg += c.1 * c.4; sb += c.2 * c.4; sw += c.4 }
+      for c in cols {
+        let d = abs(c.3 - top)
+        if min(d, 12 - d) > 1 { continue }
+        let wt: Double = c.4
+        sr += c.0 * wt; sg += c.1 * wt; sb += c.2 * wt; sw += wt
+      }
       guard sw > 0 else { return nil }
       let hsv = rgbToHSV(sr / sw, sg / sw, sb / sw)
       hh = hsv.0; ss = min(0.85, hsv.1 * 1.25 + 0.05); vv = hsv.2
