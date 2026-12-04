@@ -86,9 +86,8 @@ final class CardPics {
     return i.color
   }
 
-  /// One colour that stands for a picture (same recipe as pictureTint in app.js and Backgrounds.kt): an average of a
-  /// 32×20 downscale weighted towards the colourful, lit pixels, then saturation lifted a little and brightness kept
-  /// between 0.42 and 0.82 so a mostly white or mostly black picture doesn't give a washed-out or muddy glow.
+  /// One colour that stands for a picture (same recipe as pictureTint in app.js and Backgrounds.kt), from a 32×20
+  /// downscale: neutral when under 30 % of the pixels are colourful, else the dominant hue; brightness kept in 0.42–0.82.
   nonisolated static func pictureTint(_ url: URL) -> String? {
     guard let src = CGImageSourceCreateWithURL(url as CFURL, nil),
           let cg = CGImageSourceCreateThumbnailAtIndex(src, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true,
@@ -103,19 +102,31 @@ final class CardPics {
       return true
     }
     guard ok else { return nil }
-    var sr = 0.0, sg = 0.0, sb = 0.0, sw = 0.0
+    // 2.8.1: a mostly grey / black / white picture gets a neutral tint (a few red pixels used to pull a grey
+    // photo to brown); otherwise the dominant hue (12 bins ± 1, weighted by saturation × brightness) is averaged
+    var nr = 0.0, ng = 0.0, nb = 0.0, nn = 0.0
+    var cols: [(Double, Double, Double, Int, Double)] = []
+    var bins = [Double](repeating: 0, count: 12)
     for k in 0..<(w * h) {
       let r = Double(px[k * 4]) / 255, g = Double(px[k * 4 + 1]) / 255, b = Double(px[k * 4 + 2]) / 255
-      let mx = max(r, g, b), mn = min(r, g, b)
-      let s = mx > 0 ? (mx - mn) / mx : 0
-      let wt = 0.15 + s * mx
-      sr += r * wt; sg += g * wt; sb += b * wt; sw += wt
+      let (hu, s, v) = rgbToHSV(r, g, b)
+      if s >= 0.25 && v >= 0.2 { let bin = Int(hu / 30) % 12; cols.append((r, g, b, bin, s * v)); bins[bin] += s * v }
+      else { nr += r; ng += g; nb += b; nn += 1 }
     }
-    guard sw > 0 else { return nil }
-    let hsv = rgbToHSV(sr / sw, sg / sw, sb / sw)
-    let hh = hsv.0
-    var ss = hsv.1, vv = hsv.2
-    if ss >= 0.08 { ss = min(0.85, ss * 1.25 + 0.05) }
+    let hh: Double
+    var ss: Double, vv: Double
+    if Double(cols.count) < 0.3 * Double(w * h) {
+      guard nn > 0 else { return nil }
+      let hsv = rgbToHSV(nr / nn, ng / nn, nb / nn)
+      hh = hsv.0; ss = min(hsv.1, 0.12); vv = hsv.2
+    } else {
+      let top = (0..<12).max { bins[($0 + 11) % 12] + bins[$0] + bins[($0 + 1) % 12] < bins[($1 + 11) % 12] + bins[$1] + bins[($1 + 1) % 12] } ?? 0
+      var sr = 0.0, sg = 0.0, sb = 0.0, sw = 0.0
+      for c in cols where min(abs(c.3 - top), 12 - abs(c.3 - top)) <= 1 { sr += c.0 * c.4; sg += c.1 * c.4; sb += c.2 * c.4; sw += c.4 }
+      guard sw > 0 else { return nil }
+      let hsv = rgbToHSV(sr / sw, sg / sw, sb / sw)
+      hh = hsv.0; ss = min(0.85, hsv.1 * 1.25 + 0.05); vv = hsv.2
+    }
     vv = min(0.82, max(0.42, vv))
     let (r, g, b) = hsvToRGB(hh, ss, vv)
     return String(format: "#%02x%02x%02x", Int((r * 255).rounded()), Int((g * 255).rounded()), Int((b * 255).rounded()))

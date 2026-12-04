@@ -174,22 +174,40 @@ object CardPics {
   }
 }
 
-/** One colour that stands for a picture (same recipe as pictureTint in app.js and CardTints.swift): an average of the
- *  downscaled pixels weighted towards the colourful, lit ones, then saturation lifted a little and brightness kept
- *  between 0.42 and 0.82 so a mostly white or mostly black picture doesn't give a washed-out or muddy glow. */
+/** One colour that stands for a picture (same recipe as pictureTint in app.js and Backgrounds.swift), from the downscaled
+ *  pixels: neutral when under 30 % of them are colourful (2.8.1: a few red pixels used to pull a grey photo to brown),
+ *  else the dominant hue (12 bins ± 1, weighted by saturation × brightness); brightness kept in 0.42–0.82. */
 fun pictureTint(argb: IntArray): String {
-  var sr = 0.0; var sg = 0.0; var sb = 0.0; var sw = 0.0
-  for (p in argb) {
-    val r = (p shr 16 and 0xff) / 255.0; val g = (p shr 8 and 0xff) / 255.0; val b = (p and 0xff) / 255.0
-    val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
-    val s = if (mx > 0) (mx - mn) / mx else 0.0
-    val w = 0.15 + s * mx
-    sr += r * w; sg += g * w; sb += b * w; sw += w
-  }
-  if (sw <= 0) return "#3a3a3c"
   val hsv = FloatArray(3)
-  android.graphics.Color.RGBToHSV((sr / sw * 255).roundToInt(), (sg / sw * 255).roundToInt(), (sb / sw * 255).roundToInt(), hsv)
-  if (hsv[1] >= 0.08f) hsv[1] = minOf(0.85f, hsv[1] * 1.25f + 0.05f)
+  var nr = 0; var ng = 0; var nb = 0; var nn = 0
+  val bins = DoubleArray(12)
+  val cr = ArrayList<Int>(); val cbin = ArrayList<Int>(); val cw = ArrayList<Double>()
+  for (p in argb) {
+    val r = p shr 16 and 0xff; val g = p shr 8 and 0xff; val b = p and 0xff
+    android.graphics.Color.RGBToHSV(r, g, b, hsv)
+    if (hsv[1] >= 0.25f && hsv[2] >= 0.2f) {
+      val bin = (hsv[0] / 30f).toInt() % 12; val w = (hsv[1] * hsv[2]).toDouble()
+      cr.add(p); cbin.add(bin); cw.add(w); bins[bin] += w
+    } else { nr += r; ng += g; nb += b; nn++ }
+  }
+  if (cr.size < 0.3 * argb.size) {
+    if (nn == 0) return "#3a3a3c"
+    android.graphics.Color.RGBToHSV(nr / nn, ng / nn, nb / nn, hsv)
+    hsv[1] = minOf(hsv[1], 0.12f)
+  } else {
+    fun sc(i: Int) = bins[(i + 11) % 12] + bins[i] + bins[(i + 1) % 12]
+    val top = (0 until 12).maxByOrNull { sc(it) } ?: 0
+    var sr = 0.0; var sg = 0.0; var sb = 0.0; var sw = 0.0
+    for (k in cr.indices) {
+      val d = kotlin.math.abs(cbin[k] - top)
+      if (minOf(d, 12 - d) > 1) continue
+      val p = cr[k]; val w = cw[k]
+      sr += (p shr 16 and 0xff) * w; sg += (p shr 8 and 0xff) * w; sb += (p and 0xff) * w; sw += w
+    }
+    if (sw <= 0) return "#3a3a3c"
+    android.graphics.Color.RGBToHSV((sr / sw).roundToInt(), (sg / sw).roundToInt(), (sb / sw).roundToInt(), hsv)
+    hsv[1] = minOf(0.85f, hsv[1] * 1.25f + 0.05f)
+  }
   hsv[2] = hsv[2].coerceIn(0.42f, 0.82f)
   return String.format("#%06x", android.graphics.Color.HSVToColor(hsv) and 0xffffff)
 }

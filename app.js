@@ -538,20 +538,31 @@
     const o = officialBg(i.bg); if (o && /^[\w-]+$/.test(i.bg)) return ['b' + i.bg, o];
     return null;
   }
-  // one colour for a picture (same recipe as Backgrounds.kt / Backgrounds.swift): average of a 32×20 downscale
-  // weighted towards colourful, lit pixels; saturation lifted a little, brightness kept in 0.42–0.82
+  // one colour for a picture (same recipe as Backgrounds.kt / Backgrounds.swift), from a 32×20 downscale: neutral when
+  // under 30 % of the pixels are colourful (2.8.1: a few red pixels used to pull a grey photo to brown), else the
+  // dominant hue (12 bins ± 1, weighted by saturation × brightness); brightness kept in 0.42–0.82
   function pictureTint(d) {
-    let sr = 0, sg = 0, sb = 0, sw = 0;
+    const hsv = (r, g, b) => { const mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn; let h = 0;
+      if (dd) { h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; h *= 60; if (h < 0) h += 360; }
+      return [h, mx ? dd / mx : 0, mx]; };
+    let nr = 0, ng = 0, nb = 0, nn = 0; const cols = [], bins = new Array(12).fill(0), n = d.length / 4;
     for (let k = 0; k < d.length; k += 4) {
-      const r = d[k] / 255, g = d[k + 1] / 255, b = d[k + 2] / 255, mx = Math.max(r, g, b), mn = Math.min(r, g, b);
-      const w = .15 + (mx > 0 ? (mx - mn) / mx : 0) * mx;
-      sr += r * w; sg += g * w; sb += b * w; sw += w;
+      const r = d[k] / 255, g = d[k + 1] / 255, b = d[k + 2] / 255, [hu, s, v] = hsv(r, g, b);
+      if (s >= .25 && v >= .2) { const bin = Math.floor(hu / 30) % 12; cols.push([r, g, b, bin, s * v]); bins[bin] += s * v; }
+      else { nr += r; ng += g; nb += b; nn++; }
     }
-    if (!sw) return null;
-    const r = sr / sw, g = sg / sw, b = sb / sw, mx = Math.max(r, g, b), mn = Math.min(r, g, b), dd = mx - mn;
-    let h = 0; if (dd) { h = mx === r ? ((g - b) / dd) % 6 : mx === g ? (b - r) / dd + 2 : (r - g) / dd + 4; h *= 60; if (h < 0) h += 360; }
-    let sa = mx ? dd / mx : 0, v = mx;
-    if (sa >= .08) sa = Math.min(.85, sa * 1.25 + .05);
+    let h, sa, v;
+    if (cols.length < .3 * n) {
+      if (!nn) return null;
+      [h, sa, v] = hsv(nr / nn, ng / nn, nb / nn); sa = Math.min(sa, .12);
+    } else {
+      const sc = i => bins[(i + 11) % 12] + bins[i] + bins[(i + 1) % 12];
+      let top = 0; for (let i = 1; i < 12; i++) if (sc(i) > sc(top)) top = i;
+      let sr = 0, sg = 0, sb = 0, sw = 0;
+      for (const c of cols) if (Math.min(Math.abs(c[3] - top), 12 - Math.abs(c[3] - top)) <= 1) { sr += c[0] * c[4]; sg += c[1] * c[4]; sb += c[2] * c[4]; sw += c[4]; }
+      if (!sw) return null;
+      [h, sa, v] = hsv(sr / sw, sg / sw, sb / sw); sa = Math.min(.85, sa * 1.25 + .05);
+    }
     v = Math.min(.82, Math.max(.42, v));
     const c = v * sa, x = c * (1 - Math.abs((h / 60) % 2 - 1)), m = v - c;
     const [R, G, B] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
