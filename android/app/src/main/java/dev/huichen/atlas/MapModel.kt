@@ -50,6 +50,34 @@ class MapModel(data: AtlasData) {
     return (0 until n).filter { linked[it] } + (0 until n).filter { !linked[it] }
   }
 
+  /** the left column's group of each node: 0 邮箱, 1 手机号, 2 the rest (微信 / QQ / logins) */
+  val groups: List<Int> get() = ids.map { when (it.type) { "email" -> 0; "phone" -> 1; else -> 2 } }
+
+  /** Where the left column draws its cards: [y] per node (in [ids] order), [labelY] per group (null = no label),
+   *  and [pinGroup], the group whose name sits above a pinned card (null when nothing is pinned). */
+  class Left(val y: List<Float>, val labelY: List<Float?>, val pinGroup: Int?, val height: Float)
+
+  /** The left column for a pinned card (one tap / 只看它), or pinned = -1 for the column as laid out.
+   *  A pinned card floats to the very top with its group's name above it; the others keep their order below it,
+   *  each group under its own label again (a group whose only card is pinned has no label below). Rows are
+   *  cardH + cardGap apart, plus groupGap before each group; labels sit `top` above their first card.
+   *  Same rule as MapLayout.leftColumn (iOS). */
+  fun left(pinned: Int, cardH: Float, cardGap: Float, groupGap: Float, top: Float = 22f): Left {
+    val g = groups
+    val pin = pinned in ids.indices
+    val order = if (pin) listOf(pinned) + ids.indices.filter { it != pinned } else ids.indices.toList()
+    val y = MutableList(ids.size) { 0f }; val label = MutableList<Float?>(3) { null }
+    var gaps = 0f; var bottom = top
+    order.forEachIndexed { r, k ->
+      val start = r == 0 || (pin && r == 1) || g[k] != g[order[r - 1]]
+      if (start && r > 0) gaps += groupGap
+      y[k] = r * (cardH + cardGap) + gaps + top
+      if (start && !(pin && r == 0)) label[g[k]] = y[k] - top
+      bottom = y[k] + cardH
+    }
+    return Left(y, label, if (pin) g[pinned] else null, bottom)
+  }
+
   fun inNode(a: Account, node: String): Boolean { val g = members[node] ?: return false; return a.identityIds.any { it in g } }
 
   /** the App a focus is on, when the focus is an App ("a:<id>") rather than an identity node */

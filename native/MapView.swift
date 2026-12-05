@@ -51,6 +51,10 @@ struct MapView: View {
         .scrollIndicators(.hidden)
         // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
         .onChange(of: zoom) { _, z in if z { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } } }
+        // a picked card (one tap or 只看它) floats to the top of the map with its Apps and 详情: bring the top into view
+        .onChange(of: focus) { _, f in
+          if let f, !f.hasPrefix("a:") { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } }
+        }
       }
       .navigationTitle("关系图")
       .toolbar { TopButtons() }
@@ -153,10 +157,17 @@ struct MapView: View {
         .frame(width: width, height: pl.height)
         .allowsHitTesting(false)
 
-      // group labels: 只看它 keeps only the focused card's, above it
-      if m.ids.contains(where: { $0.type == "email" }) { groupLabel("邮箱", type: "email", y: 0, pl) }
-      if let k = m.ids.firstIndex(where: { $0.type == "phone" }) { groupLabel("手机号", type: "phone", y: m.idY[k] - 22, pl) }
-      if let k = m.ids.firstIndex(where: { $0.isLogin }) { groupLabel(loginGroupName(store.data), type: m.ids[k].type, y: m.idY[k] - 22, pl) }
+      // group labels above each group's first card (with a card picked: the rest's groups, below it);
+      // 只看它 keeps none of them, only the picked card's own name at the top
+      if let y = m.labelY[0] { groupLabel("邮箱", group: 0, home: y, pl) }
+      if let y = m.labelY[1] { groupLabel("手机号", group: 1, home: y, pl) }
+      if let y = m.labelY[2] { groupLabel(loginGroupName(store.data), group: 2, home: y, pl) }
+      if let g = pl.pinGroup {
+        label(g == 0 ? "邮箱" : g == 1 ? "手机号" : loginGroupName(store.data))
+          .offset(x: 18, y: 0).allowsHitTesting(false)
+          .transition(.opacity)
+          .id("pin\(g)")
+      }
 
       // top right: 详情 while a card is picked (one tap or 只看它), and in 只看它 also 关闭, the way back
       let card = cur.flatMap { $0.hasPrefix("a:") ? nil : $0 }
@@ -238,9 +249,10 @@ struct MapView: View {
   func label(_ s: String) -> some View {
     Text(s).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
   }
-  func groupLabel(_ s: String, type: String, y: CGFloat, _ pl: MapPlacement) -> some View {
-    let gone = pl.zoomType != nil && pl.zoomType != type
-    return label(s).offset(x: 18, y: pl.zoomType == type ? 0 : y).opacity(gone ? 0 : 1).allowsHitTesting(false)
+  /// a group's label: above its first card, or (its only card picked, or 只看它) faded out where it was
+  func groupLabel(_ s: String, group g: Int, home: CGFloat, _ pl: MapPlacement) -> some View {
+    let at = pl.labelY[g]
+    return label(s).offset(x: 18, y: at ?? home).opacity(pl.zoom || at == nil ? 0 : 1).allowsHitTesting(false)
   }
   func mini(_ i: Identity, members: [String], width: CGFloat) -> some View {
     let n = Set(members.flatMap { store.accounts(of: $0).map(\.id) }).count
@@ -277,9 +289,12 @@ struct MapLayout {
   let members: [String: [String]]
   let apps: [Account]
   let idY: [CGFloat]
+  /// each group's label (0 邮箱, 1 手机号, 2 微信 / QQ / logins) as laid out; nil = the group has no card
+  let labelY: [CGFloat?]
+  let groups: [Int]
   let appY: [CGFloat]
   let height: CGFloat
-  let cardH: CGFloat, appH: CGFloat, appGap: CGFloat
+  let cardH: CGFloat, cardGap: CGFloat, groupGap: CGFloat, appH: CGFloat, appGap: CGFloat
   init(_ x: AtlasIndex, cardH: CGFloat, cardGap: CGFloat, appH: CGFloat, appGap: CGFloat, groupGap: CGFloat) {
     var ids: [Identity] = [], members: [String: [String]] = [:], keyNode: [String: String] = [:]
     for i in x.emails + x.phones + x.logins {
@@ -296,38 +311,57 @@ struct MapLayout {
       return a != b ? a < b : l.offset < r.offset
     }.map(\.element)
     // a gap (with its label) between the email, phone and login groups
-    var iy: [CGFloat] = [], gaps: CGFloat = 0
-    for k in ids.indices {
-      if k > 0 && ids[k].type != ids[k - 1].type { gaps += groupGap }
-      iy.append(CGFloat(k) * (cardH + cardGap) + gaps + 22)
-    }
+    let groups = ids.map { $0.type == "email" ? 0 : $0.type == "phone" ? 1 : 2 }
+    let col = MapLayout.column(groups, pinned: nil, cardH: cardH, cardGap: cardGap, groupGap: groupGap)
     var ay: [CGFloat] = []
     for j in apps.indices { ay.append(CGFloat(j) * (appH + appGap) + 22) }
-    self.ids = ids; self.members = members; self.apps = apps; self.idY = iy; self.appY = ay
-    self.cardH = cardH; self.appH = appH; self.appGap = appGap
-    height = max((iy.last ?? 22) + cardH, (ay.last ?? 22) + appH) + 10
+    self.ids = ids; self.members = members; self.apps = apps; self.idY = col.y; self.labelY = col.labelY
+    self.groups = groups; self.appY = ay
+    self.cardH = cardH; self.cardGap = cardGap; self.groupGap = groupGap; self.appH = appH; self.appGap = appGap
+    height = max(col.bottom, (ay.last ?? 22) + appH) + 10
+  }
+  /// The left column for a pinned card (one tap / 只看它), or none for the column as laid out. A pinned card floats
+  /// to the very top with its group's name above it; the others keep their order below it, each group under its
+  /// own label again (a group whose only card is pinned has no label below). Same rule as MapModel.left (Android).
+  static func column(_ g: [Int], pinned: Int?, cardH: CGFloat, cardGap: CGFloat, groupGap: CGFloat, top: CGFloat = 22)
+    -> (y: [CGFloat], labelY: [CGFloat?], pinGroup: Int?, bottom: CGFloat) {
+    let pin = pinned.flatMap { g.indices.contains($0) ? $0 : nil }
+    let order = pin.map { p in [p] + g.indices.filter { $0 != p } } ?? Array(g.indices)
+    var y = [CGFloat](repeating: 0, count: g.count), label = [CGFloat?](repeating: nil, count: 3)
+    var gaps: CGFloat = 0, bottom = top
+    for (r, k) in order.enumerated() {
+      let start = r == 0 || (pin != nil && r == 1) || g[k] != g[order[r - 1]]
+      if start && r > 0 { gaps += groupGap }
+      y[k] = CGFloat(r) * (cardH + cardGap) + gaps + top
+      if start && !(pin != nil && r == 0) { label[g[k]] = y[k] - top }
+      bottom = y[k] + cardH
+    }
+    return (y, label, pin.map { g[$0] }, bottom)
   }
   /// A card picked with one tap: its Apps move together to the very top of the right column, the rest (dimmed)
   /// keep their order below them. Returns the App indices in row order. Same rule as MapModel.arrange (Android).
   static func arrange(count n: Int, linked: [Bool]) -> [Int] {
     (0..<n).filter { linked[$0] } + (0..<n).filter { !linked[$0] }
   }
-  /// where every node is drawn for a focus: none / an App → as laid out; a card → its Apps at the top, the rest below;
+  /// where every node is drawn for a focus: none / an App → as laid out; a card → it at the very top of the left
+  /// column and its Apps at the top of the right one, the rest below in their order (short threads);
   /// a card in 只看它 (zoom) → only it and its Apps, from the top
   func place(_ f: String?, zoom: Bool) -> MapPlacement {
-    var pl = MapPlacement(idY: idY, appY: appY, hiddenIds: [], hiddenApps: [], height: height, zoomType: nil)
+    var pl = MapPlacement(idY: idY, appY: appY, hiddenIds: [], hiddenApps: [], height: height, labelY: labelY, pinGroup: nil, zoom: false)
     guard let f, !f.hasPrefix("a:"), let k0 = ids.firstIndex(where: { $0.id == f }) else { return pl }
     let g = Set(members[f] ?? [f])
     let linked = apps.map { $0.identityIds.contains(where: { g.contains($0) }) }
     let p = appH + appGap
+    let col = MapLayout.column(groups, pinned: k0, cardH: cardH, cardGap: cardGap, groupGap: groupGap)
+    pl.idY = col.y; pl.labelY = col.labelY; pl.pinGroup = col.pinGroup
+    pl.height = max(col.bottom, (appY.last ?? 22) + appH) + 10
     if !zoom {
       for (row, j) in MapLayout.arrange(count: apps.count, linked: linked).enumerated() {
         pl.appY[j] = 22 + CGFloat(row) * p
       }
       return pl
     }
-    pl.zoomType = ids[k0].type
-    pl.idY[k0] = 22
+    pl.zoom = true
     pl.hiddenIds = Set(ids.map(\.id)).subtracting([f])
     var row = 0
     for j in apps.indices {
@@ -352,8 +386,12 @@ struct MapPlacement {
   var hiddenIds: Set<String>
   var hiddenApps: Set<String>
   var height: CGFloat
-  /// in 只看它: the focused card's group, the one label that stays
-  var zoomType: String?
+  /// each group's label (nil = none: its only card is picked, or no card); hidden in 只看它
+  var labelY: [CGFloat?]
+  /// a picked card's group, whose name sits above it at the top
+  var pinGroup: Int?
+  /// 只看它: only the picked card and its Apps
+  var zoom: Bool
 }
 
 struct ThreadSpec: Equatable {

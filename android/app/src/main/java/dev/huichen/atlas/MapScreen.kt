@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -83,13 +84,16 @@ fun MapScreen() {
   val scroll = rememberScrollState()
   val DBL = 320L
   val hap = haptics()
+  // 减弱动态效果 (animator duration scale 0): jumps instead of glides
+  val ctx = LocalContext.current
+  val still = remember { Splash.reduceMotion(ctx) }
   // every visit replays the build-up: cards settle in, then threads draw from the cards to the apps
   val clock = remember { Animatable(0f) }
   LaunchedEffect(Unit) { clock.animateTo(3.2f, tween(3200, easing = LinearEasing)) }
   LaunchedEffect(Store.demoFocus) { Store.demoFocus?.let { focus = if (it == "none") null else it; zoom = false } }
   LaunchedEffect(focus) { if (focus != null) hap(TICK) }
   // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
-  LaunchedEffect(zoom) { if (zoom) { hap(TICK); scroll.animateScrollTo(0) } }
+  LaunchedEffect(zoom) { if (zoom) { hap(TICK); if (still) scroll.scrollTo(0) else scroll.animateScrollTo(0) } }
 
   val all = Store.data.identities
   // everything the map draws comes from the data as it is now: a delete (from this map's detail sheet or anywhere
@@ -101,18 +105,20 @@ fun MapScreen() {
   val f = model.resolve(focus)
   LaunchedEffect(model) { if (focus != f) focus = f; if (f == null || f.startsWith(MapModel.APP)) zoom = false }
   val zoomed = zoom && f != null && !f.startsWith(MapModel.APP)
+  // a picked card (one tap or 只看它) brings the map back to its top, where the card, its Apps and 详情 now are
+  val picked = f?.takeIf { !it.startsWith(MapModel.APP) }
+  LaunchedEffect(picked) { if (picked != null) { if (still) scroll.scrollTo(0) else scroll.animateScrollTo(0) } }
   val cardH = 64f; val cardGap = 12f; val appH = 46f; val appGap = 8f; val groupGap = 30f
-  // a gap (with its title) before each group that is not the first one shown
-  val starts = listOf("email", "phone").map { t -> ids.indexOfFirst { it.type == t } } + ids.indexOfFirst { it.type != "email" && it.type != "phone" }
-  fun idY(k: Int) = k * (cardH + cardGap) + starts.count { it in 1..k } * groupGap + 22f
   fun appY(j: Int) = j * (appH + appGap) + 22f
-  val fullHeight = maxOf(idY(maxOf(ids.size - 1, 0)) + cardH, appY(maxOf(apps.size - 1, 0)) + appH) + 10f
-  // where every node goes for the focus: none / an App → as laid out; a card → its Apps at the top of the right
-  // column, the rest dimmed below (one tap);
+  // where every node goes for the focus: none / an App → as laid out; a card → it at the very top of the left
+  // column and its Apps at the top of the right one, the rest dimmed below in their order (one tap, short threads);
   // a card in 只看它 → only it and its Apps, from the top
   val k0 = f?.let { id -> ids.indexOfFirst { it.id == id } } ?: -1
+  val leftCol = model.left(k0, cardH, cardGap, groupGap)
+  val homeLabels = remember(model) { model.left(-1, cardH, cardGap, groupGap).labelY }
+  val fullHeight = maxOf(leftCol.height, appY(maxOf(apps.size - 1, 0)) + appH) + 10f
   val linkedTo = if (k0 >= 0) apps.map { inNode(it, f!!) } else emptyList()
-  val cardAt = ids.indices.map { k -> if (zoomed && k == k0) 22f else idY(k) }
+  val cardAt = leftCol.y
   val rowOf = IntArray(apps.size) { it }
   if (k0 >= 0 && !zoomed) model.arrange(linkedTo).forEachIndexed { row, j -> rowOf[j] = row }
   if (k0 >= 0 && zoomed) { var row = 0; apps.indices.forEach { j -> if (linkedTo[j]) rowOf[j] = row++ } }
@@ -193,14 +199,24 @@ fun MapScreen() {
         }
       }
 
-      // group labels: 只看它 keeps only the focused card's, above it
-      val zoomGroup = if (zoomed) starts.indexOfLast { it in 0..k0 } else -1
-      listOf("邮箱" to starts[0], "手机号" to starts[1], loginGroupName(Store.data) to starts[2]).forEachIndexed { g, (name, k) ->
-        if (k >= 0) key("g$g") {
-          val y by animateFloatAsState(if (g == zoomGroup) 0f else if (k == 0) 0f else idY(k) - 22, calm(), label = "gy")
-          val a by animateFloatAsState(if (zoomed && g != zoomGroup) 0f else 1f, calm(), label = "ga")
+      // group labels above each group's first card (with a card picked: the rest's groups, below it);
+      // 只看它 keeps none of them, only the picked card's own name at the top
+      val names = listOf("邮箱", "手机号", loginGroupName(Store.data))
+      names.forEachIndexed { g, name ->
+        val home = homeLabels[g]
+        if (home != null) key("g$g") {
+          val at = leftCol.labelY[g]
+          val y by animateFloatAsState(at ?: home, calm(), label = "gy")
+          val a by animateFloatAsState(if (zoomed || at == null) 0f else 1f, calm(), label = "ga")
           T(name, 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, y.dp).graphicsLayer { alpha = a })
         }
+      }
+      // the picked card's group name, above it at the top (kept while it fades out)
+      val pinName = remember { IntArray(1) }
+      leftCol.pinGroup?.let { pinName[0] = it }
+      key("pin") {
+        val a by animateFloatAsState(if (leftCol.pinGroup != null) 1f else 0f, calm(), label = "pa")
+        if (a > 0.01f) T(names[pinName[0]], 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, 0.dp).graphicsLayer { alpha = a })
       }
 
       // top right: 详情 while a card is picked (one tap or 只看它), and in 只看它 also 关闭, the way back
