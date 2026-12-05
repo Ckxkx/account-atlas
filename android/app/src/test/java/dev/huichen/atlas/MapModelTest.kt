@@ -95,4 +95,17 @@ class MapModelTest {
     assertNull(gone.focusedApp(f))
     assertNull(m.resolve(MapModel.APP + "nope"))
   }
+
+  /** 关系图 one tap: the card's Apps move together next to it, the others keep their order around them */
+  @Test fun arrangePullsLinkedAppsNextToTheCard() {
+    val m = MapModel(data)
+    val linked = listOf(false, true, false, false, true, false)
+    // a card at the top: the linked Apps go first
+    assertEquals(listOf(1, 4, 0, 2, 3, 5), m.arrange(linked, 22f + 32f, 46f, 8f))
+    // a card lower down: the block sits by it (rows 2–3), never past the end
+    assertEquals(listOf(0, 2, 1, 4, 3, 5), m.arrange(linked, 22f + 2 * 54f + 50f, 46f, 8f))
+    assertEquals(listOf(0, 2, 3, 5, 1, 4), m.arrange(linked, 5000f, 46f, 8f))
+    // nothing linked: unchanged
+    assertEquals((0 until 6).toList(), m.arrange(List(6) { false }, 300f, 46f, 8f))
+  }
 }

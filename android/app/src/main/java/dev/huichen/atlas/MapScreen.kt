@@ -26,6 +26,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Icon
@@ -35,6 +36,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.foundation.shape.CircleShape
+import android.os.SystemClock
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,12 +64,23 @@ private fun ease(t: Float) = FastOutSlowInEasing.transform(t.coerceIn(0f, 1f))
 @Composable
 fun MapScreen() {
   var focus by remember { mutableStateOf<String?>(null) }
+  // 只看它: a double tap on a card shows only that card and its Apps (the focus), from the top
+  var zoom by remember { mutableStateOf(false) }
+  // the last tap on a card, so a second tap on it within DBL upgrades to zoom (the first one has already acted)
+  var lastTap by remember { mutableStateOf<Pair<String, Long>?>(null) }
+  // in zoom, a single tap on the card opens it a moment later, unless a second tap (back out) cancels it
+  var pendingOpen by remember { mutableStateOf<Job?>(null) }
+  val scope = rememberCoroutineScope()
+  val scroll = rememberScrollState()
+  val DBL = 320L
   val hap = haptics()
   // every visit replays the build-up: cards settle in, then threads draw from the cards to the apps
   val clock = remember { Animatable(0f) }
   LaunchedEffect(Unit) { clock.animateTo(3.2f, tween(3200, easing = LinearEasing)) }
-  LaunchedEffect(Store.demoFocus) { Store.demoFocus?.let { focus = if (it == "none") null else it } }
+  LaunchedEffect(Store.demoFocus) { Store.demoFocus?.let { focus = if (it == "none") null else it; zoom = false } }
   LaunchedEffect(focus) { if (focus != null) hap(TICK) }
+  // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
+  LaunchedEffect(zoom) { if (zoom) { hap(TICK); scroll.animateScrollTo(0) } }
 
   val all = Store.data.identities
   // everything the map draws comes from the data as it is now: a delete (from this map's detail sheet or anywhere
@@ -72,21 +90,53 @@ fun MapScreen() {
   fun inNode(a: Account, n: String) = model.inNode(a, n)
   // the focus never outlives its node (deleting the focused card used to leave every node dimmed)
   val f = model.resolve(focus)
-  LaunchedEffect(model) { if (focus != f) focus = f }
+  LaunchedEffect(model) { if (focus != f) focus = f; if (f == null || f.startsWith(MapModel.APP)) zoom = false }
+  val zoomed = zoom && f != null && !f.startsWith(MapModel.APP)
   val cardH = 64f; val cardGap = 12f; val appH = 46f; val appGap = 8f; val groupGap = 30f
   // a gap (with its title) before each group that is not the first one shown
   val starts = listOf("email", "phone").map { t -> ids.indexOfFirst { it.type == t } } + ids.indexOfFirst { it.type != "email" && it.type != "phone" }
   fun idY(k: Int) = k * (cardH + cardGap) + starts.count { it in 1..k } * groupGap + 22f
   fun appY(j: Int) = j * (appH + appGap) + 22f
-  val height = maxOf(idY(maxOf(ids.size - 1, 0)) + cardH, appY(maxOf(apps.size - 1, 0)) + appH) + 10f
+  val fullHeight = maxOf(idY(maxOf(ids.size - 1, 0)) + cardH, appY(maxOf(apps.size - 1, 0)) + appH) + 10f
+  // where every node goes for the focus: none / an App → as laid out; a card → its Apps next to it (one tap);
+  // a card in 只看它 → only it and its Apps, from the top
+  val k0 = f?.let { id -> ids.indexOfFirst { it.id == id } } ?: -1
+  val linkedTo = if (k0 >= 0) apps.map { inNode(it, f!!) } else emptyList()
+  val cardAt = ids.indices.map { k -> if (zoomed && k == k0) 22f else idY(k) }
+  val rowOf = IntArray(apps.size) { it }
+  if (k0 >= 0 && !zoomed) model.arrange(linkedTo, idY(k0) + cardH / 2, appH, appGap).forEachIndexed { row, j -> rowOf[j] = row }
+  if (k0 >= 0 && zoomed) { var row = 0; apps.indices.forEach { j -> if (linkedTo[j]) rowOf[j] = row++ } }
+  val hiddenCard = { k: Int -> zoomed && k != k0 }
+  val hiddenApp = { j: Int -> zoomed && !linkedTo[j] }
+  val height = if (zoomed) maxOf(22f + cardH, 22f + linkedTo.count { it } * (appH + appGap) - appGap, 120f) + 10f else fullHeight
 
-  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+  // one tap on a card acts at once (pick it, or put it back); a second tap on the same card within DBL upgrades to
+  // 只看它. In that view a double tap goes back and a single tap opens the card.
+  fun tapCard(id: String) {
+    val now = SystemClock.uptimeMillis()
+    val twice = lastTap?.let { it.first == id && now - it.second < DBL } ?: false
+    lastTap = if (twice) null else id to now
+    pendingOpen?.cancel(); pendingOpen = null
+    if (zoom) {
+      if (twice) zoom = false
+      else pendingOpen = scope.launch { delay(DBL); if (zoom && focus == id) Store.push(Route.IdentityR(id)) }
+      return
+    }
+    if (twice) { focus = id; zoom = true } else focus = if (f == id) null else id
+  }
+  // empty space (or 关闭): out of 只看它 first, then off the picked card
+  fun tapBlank() {
+    lastTap = null; pendingOpen?.cancel(); pendingOpen = null
+    if (zoom) zoom = false else focus = null
+  }
+
+  Column(Modifier.fillMaxSize().verticalScroll(scroll)) {
     TopButtons()
     LargeTitle("关系图")
     if (all.isEmpty()) {
       T("添加邮箱或手机号后，这里会画出它们和网站之间的关系。", 15f, color = pal.secondary, modifier = Modifier.padding(40.dp))
     } else BoxWithConstraints(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 120.dp).height(height.dp)
-      .clickable(remember { MutableInteractionSource() }, null) { focus = null }) {
+      .clickable(remember { MutableInteractionSource() }, null) { tapBlank() }) {
       val width = maxWidth.value
       val L = minOf(160f, width * 0.42f); val rx = width - 16f - width * 0.4f
       val t = clock.value
@@ -98,31 +148,54 @@ fun MapScreen() {
 
       // threads
       val focusAlpha = ids.associate { i -> i.id to key(i.id) { animateFloatAsState(if (f == null || f == i.id || i.id in lit) 1f else 0.1f, calm(), label = "f").value } }
+      // every node glides to its row with the same spring, and the threads are drawn to where the nodes are now
+      val cardY = ids.mapIndexed { k, i -> key(i.id) { animateFloatAsState(cardAt[k], calm(), label = "cy").value } }
+      val appYs = apps.mapIndexed { j, a -> key(a.id) { animateFloatAsState(appY(rowOf[j]), calm(), label = "ay").value } }
+      val cardOn = ids.mapIndexed { k, i -> key(i.id) { animateFloatAsState(if (hiddenCard(k)) 0f else 1f, calm(), label = "co").value } }
+      val appOn = apps.mapIndexed { j, a -> key(a.id) { animateFloatAsState(if (hiddenApp(j)) 0f else 1f, calm(), label = "ao").value } }
       val cols = ids.associate { it.id to cardColor(it) }
       Canvas(Modifier.fillMaxSize()) {
         val pm = PathMeasure()
         ids.forEachIndexed { k, i ->
-          val y0 = (idY(k) + cardH / 2).dp.toPx()
+          val y0 = (cardY[k] + cardH / 2).dp.toPx()
           val col = cols[i.id] ?: hex(i.color)
           // only App ↔ identity threads: a 微信 / QQ binding is a tag on its node, not a line
           apps.filter { inNode(it, i.id) }.forEach { a ->
             val j = appIndex[a.id] ?: return@forEach
             val p = ease((t - (0.18f + k * 0.07f + j * 0.012f)) / 0.75f)
             if (p <= 0f) return@forEach
-            val full = Path().thread(Offset((16 + L).dp.toPx(), y0), Offset(rx.dp.toPx(), (appY(j) + appH / 2).dp.toPx()))
+            // 只看它 hides every thread that isn't the card's own
+            val shown = minOf(cardOn[k], appOn[j])
+            if (shown <= 0.01f) return@forEach
+            val full = Path().thread(Offset((16 + L).dp.toPx(), y0), Offset(rx.dp.toPx(), (appYs[j] + appH / 2).dp.toPx()))
             pm.setPath(full, false)
             val seg = Path(); pm.getSegment(0f, pm.length * p, seg, true)
             // an App focus lights only the threads into that App, not every thread of the cards it touches
             val on = f == null || f == i.id || app?.id == a.id
             val dimmed = if (app != null) (if (on) 1f else 0.1f) else focusAlpha[i.id] ?: 1f
-            drawPath(seg, col.copy(alpha = 0.75f * dimmed), style = Stroke((if (on && f != null) 2f else 1.3f).dp.toPx(), cap = StrokeCap.Round))
+            drawPath(seg, col.copy(alpha = 0.75f * dimmed * shown), style = Stroke((if (on && f != null) 2f else 1.3f).dp.toPx(), cap = StrokeCap.Round))
           }
         }
       }
 
-      if (ids.any { it.type == "email" }) T("邮箱", 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, 0.dp))
-      listOf("手机号" to starts[1], loginGroupName(Store.data) to starts[2]).forEach { (name, k) ->
-        if (k >= 0) T(name, 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, (idY(k) - 22).dp))
+      // group labels: 只看它 keeps only the focused card's, above it
+      val zoomGroup = if (zoomed) starts.indexOfLast { it in 0..k0 } else -1
+      listOf("邮箱" to starts[0], "手机号" to starts[1], loginGroupName(Store.data) to starts[2]).forEachIndexed { g, (name, k) ->
+        if (k >= 0) key("g$g") {
+          val y by animateFloatAsState(if (g == zoomGroup) 0f else if (k == 0) 0f else idY(k) - 22, calm(), label = "gy")
+          val a by animateFloatAsState(if (zoomed && g != zoomGroup) 0f else 1f, calm(), label = "ga")
+          T(name, 12f, FontWeight.SemiBold, pal.secondary, Modifier.offset(18.dp, y.dp).graphicsLayer { alpha = a })
+        }
+      }
+
+      // 只看它: the way back
+      val back by animateFloatAsState(if (zoomed) 1f else 0f, calm(), label = "back")
+      Row(Modifier.align(Alignment.TopEnd).padding(end = 16.dp).offset(y = (-8).dp)
+        .graphicsLayer { alpha = back; val s = 0.9f + 0.1f * back; scaleX = s; scaleY = s }
+        .clip(CircleShape).background(pal.secondary.copy(alpha = 0.16f)).press(enabled = zoomed) { tapBlank() }
+        .height(30.dp).padding(start = 9.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Filled.Close, "返回完整关系图", Modifier.size(14.dp), tint = pal.secondary)
+        Spacer(Modifier.width(4.dp)); T("关闭", 13f, FontWeight.SemiBold, pal.secondary)
       }
 
       // keyed by id: a node's animation / press state stays with that node when one above it is deleted
@@ -130,17 +203,22 @@ fun MapScreen() {
         val p = ease((t - k * 0.05f) / 0.5f)
         val sel by animateFloatAsState(if (f == i.id) 1.04f else 1f, calm(), label = "sel")
         val dim by animateFloatAsState(if (f == null || f == i.id || i.id in lit) 1f else 0.4f, calm(), label = "dim")
-        Box(Modifier.offset((16 - 26 * (1 - p)).dp, idY(k).dp).graphicsLayer {
-          alpha = p * dim; val s = (0.92f + 0.08f * p) * sel; scaleX = s; scaleY = s
-        }.press { if (f == i.id) Store.push(Route.IdentityR(i.id)) else focus = i.id }) { MiniCard(i, L.dp, cardH.dp, members[i.id] ?: listOf(i.id)) }
+        val on = cardOn[k]
+        Box(Modifier.offset((16 - 26 * (1 - p)).dp, cardY[k].dp).graphicsLayer {
+          alpha = p * dim * on; val s = (0.92f + 0.08f * p) * sel * (0.94f + 0.06f * on); scaleX = s; scaleY = s
+        }.press(enabled = !hiddenCard(k)) { tapCard(i.id) }) { MiniCard(i, L.dp, cardH.dp, members[i.id] ?: listOf(i.id)) }
       } }
       apps.forEachIndexed { j, a -> key(a.id) {
         val p = ease((t - (0.1f + j * 0.02f)) / 0.5f)
         val dim by animateFloatAsState(if (a.id in linked) 1f else 0.3f, calm(), label = "adim")
         val sel by animateFloatAsState(if (f == MapModel.APP + a.id) 1.04f else 1f, calm(), label = "asel")
-        // like a card: the first tap focuses the App, a second tap on the focused one opens it
-        Row(Modifier.offset((rx + 18 * (1 - p)).dp, appY(j).dp).graphicsLayer { alpha = p * dim; scaleX = sel; scaleY = sel }
-          .width((width - 16 - rx).dp).height(appH.dp).press { if (f == MapModel.APP + a.id) Store.push(Route.AccountR(a.id)) else focus = MapModel.APP + a.id }
+        val on = appOn[j]
+        // like a card: the first tap focuses the App, a second tap on the focused one opens it (in 只看它: opens at once)
+        Row(Modifier.offset((rx + 18 * (1 - p) + 12 * (1 - on)).dp, appYs[j].dp).graphicsLayer { alpha = p * dim * on; scaleX = sel; scaleY = sel }
+          .width((width - 16 - rx).dp).height(appH.dp).press(enabled = !hiddenApp(j)) {
+            lastTap = null; pendingOpen?.cancel(); pendingOpen = null
+            if (zoomed || f == MapModel.APP + a.id) Store.push(Route.AccountR(a.id)) else focus = MapModel.APP + a.id
+          }
           .clip(RoundedCornerShape(14.dp)).background(pal.glass).padding(horizontal = 8.dp),
           verticalAlignment = Alignment.CenterVertically) {
           AppIcon(a, 30.dp); Spacer(Modifier.width(8.dp))

@@ -440,7 +440,7 @@ body.is-empty main .block, body.is-empty #dots{display:none}
 .map.focus .mcard.lit{opacity:1}
 /* app tiles: 46 tall with 8 between, a glass panel with a 30px icon, like the apps */
 .mapp{position:absolute;height:46px;display:flex;align-items:center;gap:8px;padding:0 8px;text-align:left;border-radius:14px;
-  background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.1);transition:opacity .3s,transform .2s}
+  background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14),inset 0 1px 0 rgba(255,255,255,.1);transition:opacity .3s,transform .3s}
 .mapp:active{transform:scale(.97)}
 .mapp .icon{width:30px;height:30px;border-radius:8px}
 .mapp .fav.letter{font-size:13px}
@@ -450,6 +450,20 @@ body.is-empty main .block, body.is-empty #dots{display:none}
 .map.focus .mapp.lit{opacity:1}
 .map.focus .mapp.on{opacity:1;transform:scale(1.04)}
 .map-tip{color:var(--tertiary);font-size:13px;margin:22px 20px 0}
+/* 关系图 picking: no double-tap zoom on the map (a double tap on a card opens the zoomed view), nodes and threads
+   that the zoomed view hides fade out, and the 关闭 pill takes you back */
+.map{touch-action:manipulation}
+.map .gone{opacity:0!important;pointer-events:none}
+.mcard.gone{transform:scale(.94)}
+.mapp.gone{transform:translateX(12px)}
+.mgroup{transition:opacity .3s}
+.threads path.gone{stroke-opacity:0!important;transition:stroke-opacity .2s}
+.mback{position:absolute;right:16px;top:-8px;height:30px;display:flex;align-items:center;gap:4px;padding:0 12px 0 9px;border-radius:999px;font-size:13px;font-weight:600;
+  color:var(--secondary);background:rgba(255,255,255,.1);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.14);opacity:0;pointer-events:none;transform:scale(.9);transition:opacity .25s,transform .3s var(--bounce)}
+.mback svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.map.zoom .mback{opacity:1;pointer-events:auto;transform:none}
+.mback:active{transform:scale(.94)}
+html[data-theme=light] .mback{background:rgba(0,0,0,.06);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.08)}
 .map .empty{padding-top:60px}
 
 /* app picker */

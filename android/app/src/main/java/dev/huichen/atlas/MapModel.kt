@@ -43,6 +43,15 @@ class MapModel(data: AtlasData) {
     threads = ids.flatMap { i -> apps.filter { inNode(it, i.id) }.map { i.id to it.id } }
   }
 
+  /** A card picked with one tap: its Apps move together into the right column next to it (as close to the card's
+   *  height as the column allows), the rest keep their order around them. App indices in row order; same rule as
+   *  arrange() in app.js and MapLayout.arrange (iOS). */
+  fun arrange(linked: List<Boolean>, cardMid: Float, appH: Float, appGap: Float, top: Float = 22f): List<Int> {
+    val n = linked.size; val on = (0 until n).filter { linked[it] }; val off = (0 until n).filter { !linked[it] }; val k = on.size; val p = appH + appGap
+    val s = Math.round((cardMid - top - (k * p - appGap) / 2) / p).coerceIn(0, maxOf(0, n - k))
+    return off.take(s) + on + off.drop(s)
+  }
+
   fun inNode(a: Account, node: String): Boolean { val g = members[node] ?: return false; return a.identityIds.any { it in g } }
 
   /** the App a focus is on, when the focus is an App ("a:<id>") rather than an identity node */
