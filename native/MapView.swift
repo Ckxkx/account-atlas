@@ -9,6 +9,16 @@ struct MapView: View {
   @Environment(\.selectedTab) private var tab
   @State private var drawn = false   // threads drawn in, nodes settled
   @State private var visible = false
+  /// 只看它: a double tap on a card shows only that card and its Apps (the focus), from the top
+  @State private var zoom = false
+  /// the last tap on a card, so a second tap on it within `dbl` upgrades to `zoom` (the first one has already acted)
+  @State private var lastTap: (id: String, at: CFTimeInterval)? = nil
+  /// in `zoom`, a single tap on the card opens it a moment later, unless a second tap (back out) cancels it
+  @State private var pendingOpen: DispatchWorkItem? = nil
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+  let dbl: CFTimeInterval = 0.32
+  /// node moves: a spring, or nothing at all with 减弱动态效果
+  var move: Animation? { reduceMotion ? nil : Motion.smooth }
 
   let cardH: CGFloat = 64, cardGap: CGFloat = 12, appH: CGFloat = 46, appGap: CGFloat = 8, groupGap: CGFloat = 30
 
@@ -19,33 +29,41 @@ struct MapView: View {
   }
   func hide() {
     var tr = Transaction(); tr.disablesAnimations = true
-    withTransaction(tr) { drawn = false; focus = nil }
+    withTransaction(tr) { drawn = false; focus = nil; zoom = false }
+    pendingOpen?.cancel(); lastTap = nil
   }
 
   var body: some View {
     NavigationStack {
-      ScrollView {
-        if store.data.identities.isEmpty {
-          Text("添加邮箱或手机号后，这里会画出它们和网站之间的关系。").foregroundStyle(.secondary).padding(40)
-        } else {
-          let layout = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap)
-          GeometryReader { geo in content(layout, width: geo.size.width) }
-            .frame(height: layout.height)
-            .padding(.top, 10).padding(.bottom, 40)
+      ScrollViewReader { proxy in
+        ScrollView {
+          Color.clear.frame(height: 0).id("mapTop")
+          if store.data.identities.isEmpty {
+            Text("添加邮箱或手机号后，这里会画出它们和网站之间的关系。").foregroundStyle(.secondary).padding(40)
+          } else {
+            let layout = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap)
+            let place = layout.place(layout.resolve(focus), zoom: zoom)
+            GeometryReader { geo in content(layout, place, width: geo.size.width) }
+              .frame(height: place.height)
+              .padding(.top, 10).padding(.bottom, 40)
+          }
         }
+        .scrollIndicators(.hidden)
+        // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
+        .onChange(of: zoom) { _, z in if z { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } } }
       }
-      .scrollIndicators(.hidden)
       .navigationTitle("关系图")
       .toolbar { TopButtons() }
       .background(Glow().ignoresSafeArea())
       .sensoryFeedback(.selection, trigger: focus)
+      .sensoryFeedback(.impact(weight: .light), trigger: zoom)
     }
     // a delete (from this map's detail sheet or anywhere else): drop a focus whose node is gone
     .onChange(of: store.data.identities.map(\.id)) { _, _ in dropGone() }
     .onChange(of: store.data.accounts.map(\.id)) { _, _ in dropGone() }
     .onAppear { visible = tab == 2; if tab == 2 && !drawn { play() } }
     .onChange(of: store.demoFocus) { _, f in
-      withAnimation(Motion.smooth) { focus = f == "none" ? nil : f }
+      withAnimation(move) { focus = f == "none" ? nil : f; zoom = false }
     }
     .onChange(of: tab) { _, t in
       visible = t == 2
@@ -60,9 +78,36 @@ struct MapView: View {
   func dropGone() {
     let f = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap).resolve(focus)
     if f != focus { focus = f }
+    if zoom && (f == nil || f!.hasPrefix("a:")) { zoom = false }
   }
 
-  func content(_ m: MapLayout, width: CGFloat) -> some View {
+  /// a card tap: one tap acts at once (pick it, or put it back); a second tap on the same card within `dbl`
+  /// upgrades to 只看它. In that view a double tap goes back and a single tap opens the card.
+  func tapCard(_ id: String, current cur: String?) {
+    let now = CACurrentMediaTime()
+    let twice = lastTap.map { $0.id == id && now - $0.at < dbl } ?? false
+    lastTap = twice ? nil : (id: id, at: now)
+    pendingOpen?.cancel(); pendingOpen = nil
+    if zoom {
+      if twice { withAnimation(move) { zoom = false } }
+      else {
+        let w = DispatchWorkItem { if zoom && focus == id { store.route = .identity(id) } }
+        pendingOpen = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + dbl, execute: w)
+      }
+      return
+    }
+    withAnimation(move) {
+      if twice { focus = id; zoom = true } else { focus = cur == id ? nil : id }
+    }
+  }
+  /// empty space: out of 只看它 first, then off the picked card
+  func tapBlank() {
+    lastTap = nil; pendingOpen?.cancel(); pendingOpen = nil
+    withAnimation(move) { if zoom { zoom = false } else { focus = nil } }
+  }
+
+  func content(_ m: MapLayout, _ pl: MapPlacement, width: CGFloat) -> some View {
     let L = min(160, width * 0.42), rx = width - 16 - (width * 0.4)
     // the focus as it applies to the map now: never a node that was deleted (that used to leave every node dimmed)
     let cur = m.resolve(focus)
@@ -81,13 +126,13 @@ struct MapView: View {
     var threads: [ThreadSpec] = []
     for k in m.ids.indices {
       let i = m.ids[k]
-      let y0 = m.idY[k] + cardH / 2
+      let y0 = pl.idY[k] + cardH / 2
       let g = Set(m.members[i.id] ?? [i.id])
       let tint = cardTint(i)
       // only App ↔ identity threads: a 微信 / QQ binding is a tag on its node, not a line
       for j in m.apps.indices where m.apps[j].identityIds.contains(where: { g.contains($0) }) {
         threads.append(ThreadSpec(id: i.id + ">" + m.apps[j].id, owner: i.id, app: m.apps[j].id, color: tint,
-                                  from: CGPoint(x: 16 + L, y: y0), to: CGPoint(x: rx, y: m.appY[j] + appH / 2),
+                                  from: CGPoint(x: 16 + L, y: y0), to: CGPoint(x: rx, y: pl.appY[j] + appH / 2),
                                   delay: 0.18 + Double(k) * 0.07 + Double(j) * 0.012))
       }
     }
@@ -95,39 +140,61 @@ struct MapView: View {
       // tapping empty space clears the focus. A layer under the nodes, not a tap gesture on the whole
       // ZStack: that one made every node button wait to see whether the tap was the parent's, so the
       // app tiles on the right sometimes reacted late.
-      Color.clear.frame(width: width, height: m.height).contentShape(Rectangle())
-        .onTapGesture { withAnimation(Motion.smooth) { focus = nil } }
+      Color.clear.frame(width: width, height: pl.height).contentShape(Rectangle())
+        .onTapGesture { tapBlank() }
       // all threads are CAShapeLayers animated by the render server: the draw-in costs the main
       // thread nothing, so it can't stutter the tab switch it plays during
-      MapThreadsLayer(threads: threads, drawn: drawn, focus: cur)
-        .frame(width: width, height: m.height)
+      MapThreadsLayer(threads: threads, drawn: drawn, focus: cur, zoom: zoom && cur != nil)
+        .frame(width: width, height: pl.height)
         .allowsHitTesting(false)
 
-      // group labels
-      if m.ids.contains(where: { $0.type == "email" }) { label("邮箱").offset(x: 18, y: 0) }
-      if let k = m.ids.firstIndex(where: { $0.type == "phone" }) { label("手机号").offset(x: 18, y: m.idY[k] - 22) }
-      if let k = m.ids.firstIndex(where: { $0.isLogin }) { label(loginGroupName(store.data)).offset(x: 18, y: m.idY[k] - 22) }
+      // group labels: 只看它 keeps only the focused card's, above it
+      if m.ids.contains(where: { $0.type == "email" }) { groupLabel("邮箱", type: "email", y: 0, pl) }
+      if let k = m.ids.firstIndex(where: { $0.type == "phone" }) { groupLabel("手机号", type: "phone", y: m.idY[k] - 22, pl) }
+      if let k = m.ids.firstIndex(where: { $0.isLogin }) { groupLabel(loginGroupName(store.data), type: m.ids[k].type, y: m.idY[k] - 22, pl) }
+
+      // 只看它: the way back
+      Button { tapBlank() } label: {
+        HStack(spacing: 4) {
+          Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
+          Text("关闭").font(.system(size: 13, weight: .semibold))
+        }
+        .padding(.leading, 9).padding(.trailing, 12).frame(height: 30)
+        .background(Color.primary.opacity(0.1), in: Capsule())
+        .contentShape(Capsule())
+      }
+      .buttonStyle(PressStyle())
+      .foregroundStyle(.secondary)
+      .accessibilityLabel("返回完整关系图")
+      .frame(width: width - 16, alignment: .trailing)
+      .offset(y: -8)
+      .opacity(zoom ? 1 : 0).scaleEffect(zoom ? 1 : 0.9)
+      .allowsHitTesting(zoom)
 
       ForEach(Array(m.ids.enumerated()), id: \.element.id) { e in
         let k = e.offset, i = e.element
-        Button {
-          withAnimation(Motion.smooth) {
-            if cur == i.id { store.route = .identity(i.id) } else { focus = i.id }
-          }
-        } label: { mini(i, members: m.members[i.id] ?? [i.id], width: L) }
+        let gone = pl.hiddenIds.contains(i.id)
+        let shown: Double = cur == nil || cur == i.id || lit.contains(i.id) ? 1 : 0.4
+        let scale: CGFloat = gone ? 0.94 : cur == i.id ? 1.04 : drawn ? 1 : 0.92
+        Button { tapCard(i.id, current: cur) } label: { mini(i, members: m.members[i.id] ?? [i.id], width: L) }
           .buttonStyle(PressStyle())
-          .opacity(drawn ? (cur == nil || cur == i.id || lit.contains(i.id) ? 1 : 0.4) : 0)
-          .scaleEffect(cur == i.id ? 1.04 : drawn ? 1 : 0.92)
-          .offset(x: drawn ? 16 : -10, y: m.idY[k])
+          .opacity(drawn && !gone ? shown : 0)
+          .scaleEffect(scale)
+          .offset(x: drawn ? 16 : -10, y: pl.idY[k])
+          .allowsHitTesting(!gone)
+          .accessibilityHidden(gone)
           .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? Double(k) * 0.05 : 0), value: drawn)
       }
       ForEach(Array(m.apps.enumerated()), id: \.element.id) { e in
         let j = e.offset, a = e.element
-        // like a card: the first tap focuses the App, a second tap on the focused one opens it
+        let gone = pl.hiddenApps.contains(a.id)
+        let shown: Double = linked.contains(a.id) ? 1 : 0.3
+        let ax: CGFloat = drawn ? rx + (gone ? 12 : 0) : rx + 18
+        // like a card: the first tap focuses the App, a second tap on the focused one opens it (in 只看它: opens at once)
         Button {
-          withAnimation(Motion.smooth) {
-            if cur == "a:" + a.id { store.route = .account(a.id) } else { focus = "a:" + a.id }
-          }
+          lastTap = nil; pendingOpen?.cancel(); pendingOpen = nil
+          if zoom || cur == "a:" + a.id { store.route = .account(a.id) }
+          else { withAnimation(move) { focus = "a:" + a.id } }
         } label: {
           HStack(spacing: 8) {
             AppIcon(name: a.name, domain: a.domain, icon: a.icon, size: 30)
@@ -139,9 +206,11 @@ struct MapView: View {
         }
         .buttonStyle(PressStyle())
         .foregroundStyle(.primary)
-        .opacity(drawn ? (linked.contains(a.id) ? 1 : 0.3) : 0)
+        .opacity(drawn && !gone ? shown : 0)
         .scaleEffect(cur == "a:" + a.id ? 1.04 : 1)
-        .offset(x: drawn ? rx : rx + 18, y: m.appY[j])
+        .offset(x: ax, y: pl.appY[j])
+        .allowsHitTesting(!gone)
+        .accessibilityHidden(gone)
         .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? 0.1 + Double(j) * 0.02 : 0), value: drawn)
       }
     }
@@ -149,6 +218,10 @@ struct MapView: View {
 
   func label(_ s: String) -> some View {
     Text(s).font(.system(size: 12, weight: .semibold)).foregroundStyle(.secondary)
+  }
+  func groupLabel(_ s: String, type: String, y: CGFloat, _ pl: MapPlacement) -> some View {
+    let gone = pl.zoomType != nil && pl.zoomType != type
+    return label(s).offset(x: 18, y: pl.zoomType == type ? 0 : y).opacity(gone ? 0 : 1).allowsHitTesting(false)
   }
   func mini(_ i: Identity, members: [String], width: CGFloat) -> some View {
     let n = Set(members.flatMap { store.accounts(of: $0).map(\.id) }).count
@@ -187,6 +260,7 @@ struct MapLayout {
   let idY: [CGFloat]
   let appY: [CGFloat]
   let height: CGFloat
+  let cardH: CGFloat, appH: CGFloat, appGap: CGFloat
   init(_ x: AtlasIndex, cardH: CGFloat, cardGap: CGFloat, appH: CGFloat, appGap: CGFloat, groupGap: CGFloat) {
     var ids: [Identity] = [], members: [String: [String]] = [:], keyNode: [String: String] = [:]
     for i in x.emails + x.phones + x.logins {
@@ -211,7 +285,40 @@ struct MapLayout {
     var ay: [CGFloat] = []
     for j in apps.indices { ay.append(CGFloat(j) * (appH + appGap) + 22) }
     self.ids = ids; self.members = members; self.apps = apps; self.idY = iy; self.appY = ay
+    self.cardH = cardH; self.appH = appH; self.appGap = appGap
     height = max((iy.last ?? 22) + cardH, (ay.last ?? 22) + appH) + 10
+  }
+  /// A card picked with one tap: its Apps move together into the right column next to it (as close to the card's
+  /// height as the column allows), the rest keep their order around them. Returns the App indices in row order.
+  /// Same rule as arrange() in app.js and MapModel.arrange (Android).
+  static func arrange(count n: Int, linked: [Bool], cardMid cy: CGFloat, appH: CGFloat, appGap: CGFloat, top: CGFloat = 22) -> [Int] {
+    let on = (0..<n).filter { linked[$0] }, off = (0..<n).filter { !linked[$0] }, k = on.count, p = appH + appGap
+    let s = max(0, min(n - k, Int(((cy - top - (CGFloat(k) * p - appGap) / 2) / p).rounded())))
+    return Array(off.prefix(s)) + on + Array(off.dropFirst(s))
+  }
+  /// where every node is drawn for a focus: none / an App → as laid out; a card → its Apps next to it;
+  /// a card in 只看它 (zoom) → only it and its Apps, from the top
+  func place(_ f: String?, zoom: Bool) -> MapPlacement {
+    var pl = MapPlacement(idY: idY, appY: appY, hiddenIds: [], hiddenApps: [], height: height, zoomType: nil)
+    guard let f, !f.hasPrefix("a:"), let k0 = ids.firstIndex(where: { $0.id == f }) else { return pl }
+    let g = Set(members[f] ?? [f])
+    let linked = apps.map { $0.identityIds.contains(where: { g.contains($0) }) }
+    let p = appH + appGap
+    if !zoom {
+      for (row, j) in MapLayout.arrange(count: apps.count, linked: linked, cardMid: idY[k0] + cardH / 2, appH: appH, appGap: appGap).enumerated() {
+        pl.appY[j] = 22 + CGFloat(row) * p
+      }
+      return pl
+    }
+    pl.zoomType = ids[k0].type
+    pl.idY[k0] = 22
+    pl.hiddenIds = Set(ids.map(\.id)).subtracting([f])
+    var row = 0
+    for j in apps.indices {
+      if linked[j] { pl.appY[j] = 22 + CGFloat(row) * p; row += 1 } else { pl.hiddenApps.insert(apps[j].id) }
+    }
+    pl.height = max(22 + cardH, 22 + CGFloat(row) * p - appGap, 120) + 10
+    return pl
   }
   /// the focused node after a change: kept while it is a node; an identity that now sits inside another node
   /// (a duplicate) moves to that node; anything deleted means no focus. An App focus ("a:<id>") goes with its App.
@@ -221,6 +328,16 @@ struct MapLayout {
     if members[f] != nil { return f }
     return ids.first { members[$0.id]?.contains(f) == true }?.id
   }
+}
+
+struct MapPlacement {
+  var idY: [CGFloat]
+  var appY: [CGFloat]
+  var hiddenIds: Set<String>
+  var hiddenApps: Set<String>
+  var height: CGFloat
+  /// in 只看它: the focused card's group, the one label that stays
+  var zoomType: String?
 }
 
 struct ThreadSpec: Equatable {
@@ -237,8 +354,13 @@ struct MapThreadsLayer: UIViewRepresentable {
   let threads: [ThreadSpec]
   let drawn: Bool
   let focus: String?
+  var zoom = false
   func makeUIView(context: Context) -> MapThreadsView { MapThreadsView() }
-  func updateUIView(_ v: MapThreadsView, context: Context) { v.update(threads, drawn: drawn, focus: focus) }
+  func updateUIView(_ v: MapThreadsView, context: Context) {
+    // threads glide to the nodes' new rows only when the nodes do (a withAnimation, not a data change or a reset)
+    let t = context.transaction
+    v.update(threads, drawn: drawn, focus: focus, zoom: zoom, animate: t.animation != nil && !t.disablesAnimations)
+  }
 }
 
 final class MapThreadsView: UIView {
@@ -246,6 +368,7 @@ final class MapThreadsView: UIView {
   private var specs: [ThreadSpec] = []
   private var isDrawn = false
   private var focus: String? = nil
+  private var zoom = false
   private var styled = false
 
   override init(frame: CGRect) {
@@ -264,21 +387,31 @@ final class MapThreadsView: UIView {
     return p.cgPath
   }
 
-  func update(_ new: [ThreadSpec], drawn: Bool, focus f: String?) {
+  func update(_ new: [ThreadSpec], drawn: Bool, focus f: String?, zoom z: Bool = false, animate: Bool = false) {
     let geometryChanged = new != specs
     if geometryChanged {
       CATransaction.begin(); CATransaction.setDisableActions(true)
       var keep = Set<String>()
+      let now = CACurrentMediaTime()
       for s in new {
         keep.insert(s.id)
         let l: CAShapeLayer
-        if let old = layers[s.id] { l = old } else {
+        var from: CGPath? = nil
+        if let old = layers[s.id] { l = old; from = animate && styled ? (l.presentation()?.path ?? l.path) : nil } else {
           l = CAShapeLayer()
           l.fillColor = nil; l.lineCap = .round
           l.strokeEnd = isDrawn ? 1 : 0
           self.layer.addSublayer(l); layers[s.id] = l
         }
-        l.path = MapThreadsView.path(s)
+        let to = MapThreadsView.path(s)
+        // the same spring as the nodes (Motion.smooth), from wherever the thread is drawn right now
+        if let from, from != to {
+          let a = CASpringAnimation(perceptualDuration: 0.45, bounce: 0)
+          a.keyPath = "path"; a.fromValue = from; a.toValue = to
+          a.duration = a.settlingDuration; a.beginTime = now
+          l.add(a, forKey: "move")
+        }
+        l.path = to
         l.strokeColor = UIColor(Color(hex: s.color)).cgColor
         l.contentsScale = window?.screen.scale ?? 3
       }
@@ -309,9 +442,9 @@ final class MapThreadsView: UIView {
         CATransaction.commit()
       }
     }
-    if f != focus || geometryChanged || !styled {
-      let animate = styled && f != focus
-      focus = f; styled = true
+    if f != focus || z != zoom || geometryChanged || !styled {
+      let animate = styled && (f != focus || z != zoom)
+      focus = f; zoom = z; styled = true
       CATransaction.begin()
       if animate {
         CATransaction.setAnimationDuration(0.3)
@@ -321,7 +454,8 @@ final class MapThreadsView: UIView {
         guard let l = layers[s.id] else { continue }
         // an identity focus lights its own threads, an App focus ("a:<id>") the threads into that App
         let on = f == nil || f == s.owner || f == "a:" + s.app
-        l.opacity = on ? 0.75 : 0.08
+        // 只看它 hides every thread that isn't the card's own
+        l.opacity = on ? 0.75 : z ? 0 : 0.08
         l.lineWidth = on && f != nil ? 2 : 1.3
       }
       CATransaction.commit()
