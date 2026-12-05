@@ -101,6 +101,11 @@ struct MapView: View {
       if twice { focus = id; zoom = true } else { focus = cur == id ? nil : id }
     }
   }
+  /// 详情 at the top: the picked / focused card's details at once (no wait for a second tap)
+  func openCard(_ id: String) {
+    lastTap = nil; pendingOpen?.cancel(); pendingOpen = nil
+    store.route = .identity(id)
+  }
   /// empty space: out of 只看它 first, then off the picked card
   func tapBlank() {
     lastTap = nil; pendingOpen?.cancel(); pendingOpen = nil
@@ -153,23 +158,22 @@ struct MapView: View {
       if let k = m.ids.firstIndex(where: { $0.type == "phone" }) { groupLabel("手机号", type: "phone", y: m.idY[k] - 22, pl) }
       if let k = m.ids.firstIndex(where: { $0.isLogin }) { groupLabel(loginGroupName(store.data), type: m.ids[k].type, y: m.idY[k] - 22, pl) }
 
-      // 只看它: the way back
-      Button { tapBlank() } label: {
-        HStack(spacing: 4) {
-          Image(systemName: "xmark").font(.system(size: 11, weight: .bold))
-          Text("关闭").font(.system(size: 13, weight: .semibold))
+      // top right: 详情 while a card is picked (one tap or 只看它), and in 只看它 also 关闭, the way back
+      let card = cur.flatMap { $0.hasPrefix("a:") ? nil : $0 }
+      HStack(spacing: 8) {
+        if let card {
+          topPill("info.circle", "详情") { openCard(card) }
+            .accessibilityLabel("打开这张卡的详情")
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
         }
-        .padding(.leading, 9).padding(.trailing, 12).frame(height: 30)
-        .background(Color.primary.opacity(0.1), in: Capsule())
-        .contentShape(Capsule())
+        if zoom && card != nil {
+          topPill("xmark", "关闭") { tapBlank() }
+            .accessibilityLabel("返回完整关系图")
+            .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        }
       }
-      .buttonStyle(PressStyle())
-      .foregroundStyle(.secondary)
-      .accessibilityLabel("返回完整关系图")
       .frame(width: width - 16, alignment: .trailing)
       .offset(y: -8)
-      .opacity(zoom ? 1 : 0).scaleEffect(zoom ? 1 : 0.9)
-      .allowsHitTesting(zoom)
 
       ForEach(Array(m.ids.enumerated()), id: \.element.id) { e in
         let k = e.offset, i = e.element
@@ -214,6 +218,21 @@ struct MapView: View {
         .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? 0.1 + Double(j) * 0.02 : 0), value: drawn)
       }
     }
+  }
+
+  /// the small top-right buttons (详情 / 关闭): one style
+  func topPill(_ icon: String, _ text: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) {
+      HStack(spacing: 4) {
+        Image(systemName: icon).font(.system(size: 11, weight: .bold))
+        Text(text).font(.system(size: 13, weight: .semibold))
+      }
+      .padding(.leading, 9).padding(.trailing, 12).frame(height: 30)
+      .background(Color.primary.opacity(0.1), in: Capsule())
+      .contentShape(Capsule())
+    }
+    .buttonStyle(PressStyle())
+    .foregroundStyle(.secondary)
   }
 
   func label(_ s: String) -> some View {
@@ -288,15 +307,12 @@ struct MapLayout {
     self.cardH = cardH; self.appH = appH; self.appGap = appGap
     height = max((iy.last ?? 22) + cardH, (ay.last ?? 22) + appH) + 10
   }
-  /// A card picked with one tap: its Apps move together into the right column next to it (as close to the card's
-  /// height as the column allows), the rest keep their order around them. Returns the App indices in row order.
-  /// Same rule as arrange() in app.js and MapModel.arrange (Android).
-  static func arrange(count n: Int, linked: [Bool], cardMid cy: CGFloat, appH: CGFloat, appGap: CGFloat, top: CGFloat = 22) -> [Int] {
-    let on = (0..<n).filter { linked[$0] }, off = (0..<n).filter { !linked[$0] }, k = on.count, p = appH + appGap
-    let s = max(0, min(n - k, Int(((cy - top - (CGFloat(k) * p - appGap) / 2) / p).rounded())))
-    return Array(off.prefix(s)) + on + Array(off.dropFirst(s))
+  /// A card picked with one tap: its Apps move together to the very top of the right column, the rest (dimmed)
+  /// keep their order below them. Returns the App indices in row order. Same rule as MapModel.arrange (Android).
+  static func arrange(count n: Int, linked: [Bool]) -> [Int] {
+    (0..<n).filter { linked[$0] } + (0..<n).filter { !linked[$0] }
   }
-  /// where every node is drawn for a focus: none / an App → as laid out; a card → its Apps next to it;
+  /// where every node is drawn for a focus: none / an App → as laid out; a card → its Apps at the top, the rest below;
   /// a card in 只看它 (zoom) → only it and its Apps, from the top
   func place(_ f: String?, zoom: Bool) -> MapPlacement {
     var pl = MapPlacement(idY: idY, appY: appY, hiddenIds: [], hiddenApps: [], height: height, zoomType: nil)
@@ -305,7 +321,7 @@ struct MapLayout {
     let linked = apps.map { $0.identityIds.contains(where: { g.contains($0) }) }
     let p = appH + appGap
     if !zoom {
-      for (row, j) in MapLayout.arrange(count: apps.count, linked: linked, cardMid: idY[k0] + cardH / 2, appH: appH, appGap: appGap).enumerated() {
+      for (row, j) in MapLayout.arrange(count: apps.count, linked: linked).enumerated() {
         pl.appY[j] = 22 + CGFloat(row) * p
       }
       return pl

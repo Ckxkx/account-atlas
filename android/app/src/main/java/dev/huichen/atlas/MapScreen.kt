@@ -1,5 +1,12 @@
 package dev.huichen.atlas
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -28,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.SimCard
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
@@ -54,6 +62,7 @@ import androidx.compose.ui.graphics.PathMeasure
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -98,13 +107,14 @@ fun MapScreen() {
   fun idY(k: Int) = k * (cardH + cardGap) + starts.count { it in 1..k } * groupGap + 22f
   fun appY(j: Int) = j * (appH + appGap) + 22f
   val fullHeight = maxOf(idY(maxOf(ids.size - 1, 0)) + cardH, appY(maxOf(apps.size - 1, 0)) + appH) + 10f
-  // where every node goes for the focus: none / an App → as laid out; a card → its Apps next to it (one tap);
+  // where every node goes for the focus: none / an App → as laid out; a card → its Apps at the top of the right
+  // column, the rest dimmed below (one tap);
   // a card in 只看它 → only it and its Apps, from the top
   val k0 = f?.let { id -> ids.indexOfFirst { it.id == id } } ?: -1
   val linkedTo = if (k0 >= 0) apps.map { inNode(it, f!!) } else emptyList()
   val cardAt = ids.indices.map { k -> if (zoomed && k == k0) 22f else idY(k) }
   val rowOf = IntArray(apps.size) { it }
-  if (k0 >= 0 && !zoomed) model.arrange(linkedTo, idY(k0) + cardH / 2, appH, appGap).forEachIndexed { row, j -> rowOf[j] = row }
+  if (k0 >= 0 && !zoomed) model.arrange(linkedTo).forEachIndexed { row, j -> rowOf[j] = row }
   if (k0 >= 0 && zoomed) { var row = 0; apps.indices.forEach { j -> if (linkedTo[j]) rowOf[j] = row++ } }
   val hiddenCard = { k: Int -> zoomed && k != k0 }
   val hiddenApp = { j: Int -> zoomed && !linkedTo[j] }
@@ -123,6 +133,11 @@ fun MapScreen() {
       return
     }
     if (twice) { focus = id; zoom = true } else focus = if (f == id) null else id
+  }
+  // 详情 at the top: the picked / focused card's details at once (no wait for a second tap)
+  fun openCard() {
+    lastTap = null; pendingOpen?.cancel(); pendingOpen = null
+    if (k0 >= 0) Store.push(Route.IdentityR(ids[k0].id))
   }
   // empty space (or 关闭): out of 只看它 first, then off the picked card
   fun tapBlank() {
@@ -188,14 +203,14 @@ fun MapScreen() {
         }
       }
 
-      // 只看它: the way back
-      val back by animateFloatAsState(if (zoomed) 1f else 0f, calm(), label = "back")
-      Row(Modifier.align(Alignment.TopEnd).padding(end = 16.dp).offset(y = (-8).dp)
-        .graphicsLayer { alpha = back; val s = 0.9f + 0.1f * back; scaleX = s; scaleY = s }
-        .clip(CircleShape).background(pal.secondary.copy(alpha = 0.16f)).press(enabled = zoomed) { tapBlank() }
-        .height(30.dp).padding(start = 9.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-        Icon(Icons.Filled.Close, "返回完整关系图", Modifier.size(14.dp), tint = pal.secondary)
-        Spacer(Modifier.width(4.dp)); T("关闭", 13f, FontWeight.SemiBold, pal.secondary)
+      // top right: 详情 while a card is picked (one tap or 只看它), and in 只看它 also 关闭, the way back
+      Row(Modifier.align(Alignment.TopEnd).padding(end = 16.dp).offset(y = (-8).dp), verticalAlignment = Alignment.CenterVertically) {
+        AnimatedVisibility(k0 >= 0, enter = fadeIn(calm()) + scaleIn(calm(), initialScale = 0.9f), exit = fadeOut(calm()) + scaleOut(calm(), targetScale = 0.9f)) {
+          TopPill(Icons.Filled.Info, "详情", "打开这张卡的详情") { openCard() }
+        }
+        AnimatedVisibility(zoomed, enter = fadeIn(calm()) + expandHorizontally(calm(), Alignment.Start), exit = fadeOut(calm()) + shrinkHorizontally(calm(), Alignment.Start)) {
+          Row { Spacer(Modifier.width(8.dp)); TopPill(Icons.Filled.Close, "关闭", "返回完整关系图") { tapBlank() } }
+        }
       }
 
       // keyed by id: a node's animation / press state stays with that node when one above it is deleted
@@ -226,6 +241,16 @@ fun MapScreen() {
         }
       } }
     }
+  }
+}
+
+/** the 关系图's small top-right buttons (详情 / 关闭): one style */
+@Composable
+private fun TopPill(icon: ImageVector, text: String, desc: String, onClick: () -> Unit) {
+  Row(Modifier.clip(CircleShape).background(pal.secondary.copy(alpha = 0.16f)).press(onClick = onClick)
+    .height(30.dp).padding(start = 9.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Icon(icon, desc, Modifier.size(14.dp), tint = pal.secondary)
+    Spacer(Modifier.width(4.dp)); T(text, 13f, FontWeight.SemiBold, pal.secondary)
   }
 }
 

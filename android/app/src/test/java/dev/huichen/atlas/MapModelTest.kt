@@ -96,16 +96,16 @@ class MapModelTest {
     assertNull(m.resolve(MapModel.APP + "nope"))
   }
 
-  /** 关系图 one tap: the card's Apps move together next to it, the others keep their order around them */
-  @Test fun arrangePullsLinkedAppsNextToTheCard() {
+  /** 关系图 one tap: the card's Apps move together to the top of the right column, the others keep their order below */
+  @Test fun arrangePutsLinkedAppsAtTheTop() {
     val m = MapModel(data)
-    val linked = listOf(false, true, false, false, true, false)
-    // a card at the top: the linked Apps go first
-    assertEquals(listOf(1, 4, 0, 2, 3, 5), m.arrange(linked, 22f + 32f, 46f, 8f))
-    // a card lower down: the block sits by it (rows 2–3), never past the end
-    assertEquals(listOf(0, 2, 1, 4, 3, 5), m.arrange(linked, 22f + 2 * 54f + 50f, 46f, 8f))
-    assertEquals(listOf(0, 2, 3, 5, 1, 4), m.arrange(linked, 5000f, 46f, 8f))
-    // nothing linked: unchanged
-    assertEquals((0 until 6).toList(), m.arrange(List(6) { false }, 300f, 46f, 8f))
+    assertEquals(listOf(1, 4, 0, 2, 3, 5), m.arrange(listOf(false, true, false, false, true, false)))
+    // wherever the linked ones sit (even at the end), they go first, in their own order
+    assertEquals(listOf(4, 5, 0, 1, 2, 3), m.arrange(listOf(false, false, false, false, true, true)))
+    assertEquals(listOf(0, 3, 1, 2), m.arrange(listOf(true, false, false, true)))
+    // nothing linked / everything linked: unchanged
+    assertEquals((0 until 6).toList(), m.arrange(List(6) { false }))
+    assertEquals((0 until 6).toList(), m.arrange(List(6) { true }))
+    assertEquals(emptyList<Int>(), m.arrange(emptyList()))
   }
 }
