@@ -4,6 +4,11 @@ name: Build Android APK
 
 on:
   workflow_dispatch:
+    inputs:
+      shots:
+        description: 'Also take simulator/emulator screenshots'
+        type: boolean
+        default: false
   pull_request:
     paths: ['android/**', 'icons/**', 'backgrounds/**', '.github/workflows/android.yml']
   push:
@@ -74,7 +79,7 @@ jobs:
   # emulator screenshots: only when run by hand (Actions -> Run workflow)
   shots:
     needs: apk
-    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.version }}
+    if: ${{ github.event_name == 'workflow_dispatch' && !inputs.version && inputs.shots }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     continue-on-error: true

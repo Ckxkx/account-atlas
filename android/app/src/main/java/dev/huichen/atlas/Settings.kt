@@ -23,6 +23,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -275,7 +276,7 @@ fun SettingsMain(go: (String) -> Unit) {
       }
       Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         T("账号星图", 15f, FontWeight.SemiBold)
-        T("密码只存本机系统钥匙串，不同步不备份 · 数据只在本机和你自己的私有 Gist / WebDAV", 12f, color = pal.secondary, modifier = Modifier.padding(top = 6.dp), align = TextAlign.Center)
+        T("密码存本机系统钥匙串，开同步时端到端加密同步，不备份 · 数据只在本机和你自己的私有 Gist / WebDAV", 12f, color = pal.secondary, modifier = Modifier.padding(top = 6.dp), align = TextAlign.Center)
       }
     }
   }
@@ -283,6 +284,7 @@ fun SettingsMain(go: (String) -> Unit) {
     if (Sync.on) "所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空；这台设备上保存的密码也会删除。建议先导出备份。" else "所有邮箱、手机号、网站记录和这台设备上保存的密码都会删除。建议先导出备份。",
     "清空全部数据", { askWipe = false }) {
     Store.saveRestorePoint("wipe")
+    PwSync.wipe(PwVault.allIds(), Sync.on)   // with sync on, the passwords go on the other devices too
     PwVault.deleteAll()   // 本机保存的密码 too (they were never in the restore point)
     Store.mutate("已清空") { it.copy(identities = emptyList(), accounts = emptyList()) }
     Store.setKind(Store.kind); Store.pop()
@@ -433,8 +435,20 @@ fun SyncPage(back: () -> Unit) {
   var busy by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf("") }
   var askOff by remember { mutableStateOf(false) }
+  var askForget by remember { mutableStateOf<SavedConn?>(null) }
+  var joining by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
   val uri = LocalUriHandler.current
+  val ctx = androidx.compose.ui.platform.LocalContext.current
+  val saved = remember(SavedConns.version, Sync.on) { PwVault.init(ctx); SavedConns.all() }
+  val unsynced = remember(PwSync.version, PwVault.version, Sync.on) { PwVault.init(ctx); if (Sync.on) PwVault.unsynced().size else 0 }
+  val pwCount = remember(PwSync.version, Sync.on) { PwSync.book().values.count { it.p != null && !it.dead } }
+  fun fill(s: SavedConn) {
+    prov = s.provider; token = s.token; pass = s.pass ?: ""; davUser = s.user ?: ""
+    val u = s.url ?: ""
+    davUrl = androidx.compose.ui.text.input.TextFieldValue(u)
+    davPick = Sync.DAV_PRESETS.firstOrNull { it.url.isNotEmpty() && it.url == u }?.id ?: if (s.provider == "webdav") "custom" else ""
+  }
   Column {
     SheetBar("设置", "加密同步", null, onLeft = back, leftIcon = true)
     FormScroll {
@@ -453,10 +467,48 @@ fun SyncPage(back: () -> Unit) {
           Divider()
           SettingRow(null, "立即同步", color = if (Sync.state == "syncing") pal.tertiary else pal.accent) { if (Sync.state != "syncing") Sync.runNow() }
         }
-        FormGroup(footer = "关闭后这台设备不再同步，云端和本机的数据都会保留。") {
+        FormGroup("网站密码", footer = "保存在本机的网站与 App 密码会先用同步密码加密，再单独存一份到你的同步空间，其他设备开同步后就能看到（网页版看不到）。查看和复制仍要验证指纹或锁屏密码。" +
+          (if (unsynced > 0) "以前存的密码要逐个验证一次才能加入。" else "")) {
+          if (unsynced > 0) SettingRow(null, "把本机的 $unsynced 个密码加入同步", color = pal.accent) {
+            val act = ctx.fragmentActivity() ?: return@SettingRow
+            PwVault.addToSync(act) { n -> if (n > 0) { Store.show("已加入 $n 个密码，正在同步"); Sync.runNow() } }
+          }
+          else SettingRow(null, if (pwCount > 0) "已同步 $pwCount 个密码" else "还没有保存密码", color = pal.secondary)
+        }
+        FormGroup(footer = "关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次点一下就能重新开启。") {
           SettingRow(null, "关闭同步", color = pal.red) { askOff = true }
         }
       } else {
+        if (saved.isNotEmpty()) FormGroup("已保存的连接", footer = "点一下直接重新开启，不用再填令牌和同步密码；它们只加密保存在这台设备上。长按可以忘记。") {
+          saved.forEachIndexed { k, s ->
+            if (k > 0) Divider()
+            Row(Modifier.fillMaxWidth().pointerInput(s.id, busy) {
+              detectTapGestures(
+                onLongPress = { if (!busy) askForget = s },
+                onTap = {
+                  if (busy) return@detectTapGestures
+                  busy = true; joining = s.id; error = ""
+                  scope.launch {
+                    try {
+                      val found = Sync.reconnect(s)
+                      Store.setKind(Store.kind)
+                      Store.show(if (found) "已重新连接，云端数据已合并" else "同步已开启")
+                    } catch (e: Exception) {
+                      // expired token, changed 同步密码, server moved…: the normal form, filled in, with the reason
+                      fill(s); error = (e.message ?: "连接失败") + "。已帮你填好，改一下再开启。"
+                    }
+                    busy = false; joining = null
+                  }
+                })
+            }.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+              Icon(Icons.Outlined.Cloud, null, Modifier.size(22.dp), tint = pal.accent)
+              Spacer(Modifier.width(14.dp))
+              T(SavedConns.label(s), 16f, modifier = Modifier.weight(1f), lines = 1)
+              if (joining == s.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+              else T("连接", 15f, FontWeight.SemiBold, if (busy) pal.tertiary else pal.accent)
+            }
+          }
+        }
         FormGroup("同步方式") {
           listOf("gitee" to "Gitee · 国内直连", "github" to "GitHub Gist", "webdav" to "WebDAV · 坚果云、NAS 等").forEachIndexed { k, (v, n) ->
             if (k > 0) Divider()
@@ -532,7 +584,12 @@ fun SyncPage(back: () -> Unit) {
       }
     }
   }
-  if (askOff) Confirm("关闭同步？", "关闭后这台设备不再同步，云端和本机的数据都会保留。", "关闭同步", { askOff = false }) { Sync.disable() }
+  if (askOff) Confirm("关闭同步？", "关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次可以一键重新开启。", "关闭同步", { askOff = false }) { Sync.disable() }
+  askForget?.let { s ->
+    Confirm("忘记「${SavedConns.label(s)}」？", "会从这台设备删除保存的令牌和同步密码，云端的数据不受影响。以后要连接需要重新填写。", "忘记", { askForget = null }) {
+      SavedConns.forget(s.id); Store.show("已忘记")
+    }
+  }
 }
 
 @Composable

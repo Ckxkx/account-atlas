@@ -103,7 +103,7 @@ open class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // 启动画面: the system splash (Theme.Atlas.Starting) goes as soon as the first frame is drawn; that frame
-    // is the 「星轨划过」 / 「星图点亮」 overlay at the same size and place, so there is no hand-over jump
+    // is the logo overlay (Splash.kt) at the same size and place on the same colour, so there is no hand-over jump
     val splash = installSplashScreen()
     if (android.os.Build.VERSION.SDK_INT >= 31) splash.setOnExitAnimationListener { it.remove() }
     super.onCreate(savedInstanceState)
@@ -162,6 +162,12 @@ fun AtlasRoot(startTab: Int) {
     val w = (view.context as? android.app.Activity)?.window ?: return@LaunchedEffect
     WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
   }
+  // 启动画面 follows the app's theme from the next launch on (Android 12+); after the splash and any theme-switch
+  // reveal are over, since handing it to the system is a configuration change
+  LaunchedEffect(Store.theme) {
+    kotlinx.coroutines.delay(1200)
+    Splash.applyNight(view.context.applicationContext, Store.theme)
+  }
   val scheme = if (dark) darkColorScheme(primary = p.accent, background = p.bg, surface = p.glassStrong, surfaceContainerHigh = hex("#2c2c2e"), error = p.red)
                else lightColorScheme(primary = p.accent, background = p.bg, surface = Color.White, surfaceContainerHigh = Color.White, error = p.red)
 
@@ -200,7 +206,7 @@ fun AtlasRoot(startTab: Int) {
           if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
             GlassAlertDialog(onDismissRequest = { Store.askPassword = null },
               title = { Text("要存这个账号的密码吗？") },
-              text = { Text("密码只存在这台设备上，不同步、不备份。") },
+              text = { Text("密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。") },
               confirmButton = { androidx.compose.material3.TextButton({ Store.askPassword = null; Store.pwAutoEdit = id; Store.push(Route.AccountR(id)) }) { Text("存密码") } },
               dismissButton = { androidx.compose.material3.TextButton({ Store.askPassword = null }) { Text("跳过") } })
           }
@@ -209,7 +215,7 @@ fun AtlasRoot(startTab: Int) {
           if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
             GlassAlertDialog(onDismissRequest = { Store.askPasswords = null },
               title = { Text("要存这 ${ids.size} 个账号的密码吗？") },
-              text = { Text("在一个列表里逐个填写。密码只存在这台设备上，不同步、不备份。") },
+              text = { Text("在一个列表里逐个填写。密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。") },
               confirmButton = { androidx.compose.material3.TextButton({ Store.askPasswords = null; Store.push(Route.PwBatch(ids)) }) { Text("存密码") } },
               dismissButton = { androidx.compose.material3.TextButton({ Store.askPasswords = null }) { Text("跳过") } })
           }
@@ -219,7 +225,7 @@ fun AtlasRoot(startTab: Int) {
         if (!AppLock.blocking && !Splash.on) CrashLogDialog()
         // 2.6 应用锁: the lock screen / app-switcher cover goes over everything (sheets and toasts included)
         LockOverlay()
-        // 启动画面「星轨划过」/ 经典「星图点亮」 (≤ 1.2 s, a tap skips it); dialogs above wait for it
+        // 启动画面: the logo, then it fades into the first screen (≈ 0.6 s, a tap skips the hold); dialogs above wait for it
         LaunchSplash()
         BackHandler(enabled = AppLock.blocking) { (view.context as? android.app.Activity)?.moveTaskToBack(true) }
         snap?.let { img ->
@@ -259,7 +265,8 @@ fun Shell(startTab: Int) {
      Box(Modifier.fillMaxSize().then(if (pageBackdrop != null) Modifier.backdropSource(pageBackdrop) else Modifier)) {
       Glow()
       // 卡包 ⇄ 全部 App ⇄ 关系图: short directional slide + cross-fade. The page you switch to comes in 28dp from the
-      // side you came from and fades in (300 ms) while the old one slides the other way and fades out (220 ms);
+      // side you came from and fades in (300 ms) while the old one slides the other way and fades out (220 ms; the
+      // 关系图 fades out faster, see below);
       // only the two pages' layers move (offset + alpha), the tab bar's glass keeps sampling them as before.
       // Animations off (开发者选项 / 无障碍): switches instantly. As before, a page is composed only while shown.
       val ctx = LocalContext.current
@@ -270,9 +277,15 @@ fun Shell(startTab: Int) {
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
           val d = if (targetState > initialState) 1 else -1
+          // 关系图 leaving: its saturated identity cards (often scrolled up under the status bar and the top buttons,
+          // each with a card-coloured shadow) used to stay near full strength for the first ~100 ms of the 200 ms
+          // fade-out while the incoming page was already fading in over them, so the top of 卡包 flashed with the
+          // map's cards. The map now drops out quickly (fast-start curve, 120 ms) and still slides as before; the
+          // incoming page and every other tab pair are unchanged.
+          val out = if (initialState == 2) fadeOut(tween(120, easing = LinearOutSlowInEasing)) else fadeOut(tween(200))
           val move = if (still) EnterTransition.None togetherWith ExitTransition.None
             else (slideInHorizontally(tween(300, easing = TabEase)) { d * slide } + fadeIn(tween(260, easing = LinearOutSlowInEasing))) togetherWith
-              (slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } + fadeOut(tween(200)))
+              (slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } + out)
           move using SizeTransform(clip = false)
         },
         label = "tabs",

@@ -49,7 +49,7 @@ struct RootView: View {
   @Environment(Store.self) var store
   @State private var tab = 0
   @State private var dir: CGFloat = 1
-  /// 启动画面「星轨划过」/ 经典「星图点亮」 (Splash.swift): on top for ≤ 1.2 s at launch; the alerts wait for it
+  /// 启动画面 (Splash.swift): the logo, then it fades into the first screen (≈ 0.6 s); the alerts wait for it
   @State private var splashOn = LaunchSplash.wanted
   private var updateOK: Bool { store.route == nil && store.tourStep == nil && store.mergeAsk == 0 && !AppLock.shared.blocking && !splashOn }
 
@@ -69,7 +69,7 @@ struct RootView: View {
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { store.route = .account(id) }
         }
         Button("跳过", role: .cancel) { store.askPassword = nil }
-      } message: { Text("密码只存在这台设备上，不同步、不备份。") }
+      } message: { Text("密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。") }
       .alert("要存这 \(store.askPasswords?.count ?? 0) 个账号的密码吗？", isPresented: askPwsShown) {
         Button("存密码") {
           guard let ids = store.askPasswords else { return }
@@ -77,7 +77,7 @@ struct RootView: View {
           DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { store.route = .pwBatch(ids) }
         }
         Button("跳过", role: .cancel) { store.askPasswords = nil }
-      } message: { Text("在一个列表里逐个填写。密码只存在这台设备上，不同步、不备份。") }
+      } message: { Text("在一个列表里逐个填写。密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。") }
       // 检查更新: never over the lock screen, the 操作演示, a sheet or the merge question
       .updateAlert(updateOK)
       .onAppear { appear() }

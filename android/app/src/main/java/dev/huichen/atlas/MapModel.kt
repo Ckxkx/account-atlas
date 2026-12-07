@@ -43,6 +43,51 @@ class MapModel(data: AtlasData) {
     threads = ids.flatMap { i -> apps.filter { inNode(it, i.id) }.map { i.id to it.id } }
   }
 
+  /** A card picked with one tap: its Apps move together to the very top of the right column, the rest (dimmed)
+   *  keep their order below them. App indices in row order; same rule as MapLayout.arrange (iOS). */
+  fun arrange(linked: List<Boolean>): List<Int> {
+    val n = linked.size
+    return (0 until n).filter { linked[it] } + (0 until n).filter { !linked[it] }
+  }
+
+  /** the left column's group of each node: 0 邮箱, 1 手机号, 2 the rest (微信 / QQ / logins) */
+  val groups: List<Int> get() = ids.map { when (it.type) { "email" -> 0; "phone" -> 1; else -> 2 } }
+
+  /** Where the left column draws its cards: [y] per node (in [ids] order), [labelY] per group (null = no label),
+   *  and [pinGroup], the group whose name sits above a pinned card (null when nothing is pinned). */
+  class Left(val y: List<Float>, val labelY: List<Float?>, val pinGroup: Int?, val height: Float)
+
+  /** The left column for one pinned card (one tap / 只看它), or pinned = -1 for the column as laid out. */
+  fun left(pinned: Int, cardH: Float, cardGap: Float, groupGap: Float, top: Float = 22f): Left =
+    left(listOf(pinned), cardH, cardGap, groupGap, top)
+
+  /** The left column with some cards pinned (one tap on a card: that card; one tap on an App: the cards it is
+   *  threaded to). Pinned cards float to the very top in their own order, with their group's name above them when
+   *  they share one group; the others keep their order below, each group under its own label again (a group whose
+   *  cards are all pinned has no label below). Rows are cardH + cardGap apart, plus groupGap before each group;
+   *  labels sit `top` above their first card. Same rule as MapLayout.column (iOS). */
+  fun left(pinned: List<Int>, cardH: Float, cardGap: Float, groupGap: Float, top: Float = 22f): Left {
+    val g = groups
+    val pins = ids.indices.filter { it in pinned }
+    val n = pins.size
+    val order = pins + ids.indices.filter { it !in pins }
+    val y = MutableList(ids.size) { 0f }; val label = MutableList<Float?>(3) { null }
+    var gaps = 0f; var bottom = top
+    order.forEachIndexed { r, k ->
+      val inPin = r < n
+      val start = r == 0 || r == n || (!inPin && g[k] != g[order[r - 1]])
+      if (start && r > 0) gaps += groupGap
+      y[k] = r * (cardH + cardGap) + gaps + top
+      if (start && !inPin) label[g[k]] = y[k] - top
+      bottom = y[k] + cardH
+    }
+    val pinGroup = if (n > 0 && pins.all { g[it] == g[pins[0]] }) g[pins[0]] else null
+    return Left(y, label, pinGroup, bottom)
+  }
+
+  /** One tap on an App: the cards it is threaded to (indices into [ids]), which float to the top of the left column. */
+  fun cardsOf(app: Account): List<Int> = ids.indices.filter { inNode(app, ids[it].id) }
+
   fun inNode(a: Account, node: String): Boolean { val g = members[node] ?: return false; return a.identityIds.any { it in g } }
 
   /** the App a focus is on, when the focus is an App ("a:<id>") rather than an identity node */
