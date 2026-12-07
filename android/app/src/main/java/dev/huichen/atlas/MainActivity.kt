@@ -259,7 +259,8 @@ fun Shell(startTab: Int) {
      Box(Modifier.fillMaxSize().then(if (pageBackdrop != null) Modifier.backdropSource(pageBackdrop) else Modifier)) {
       Glow()
       // 卡包 ⇄ 全部 App ⇄ 关系图: short directional slide + cross-fade. The page you switch to comes in 28dp from the
-      // side you came from and fades in (300 ms) while the old one slides the other way and fades out (220 ms);
+      // side you came from and fades in (300 ms) while the old one slides the other way and fades out (220 ms; the
+      // 关系图 fades out faster, see below);
       // only the two pages' layers move (offset + alpha), the tab bar's glass keeps sampling them as before.
       // Animations off (开发者选项 / 无障碍): switches instantly. As before, a page is composed only while shown.
       val ctx = LocalContext.current
@@ -270,9 +271,15 @@ fun Shell(startTab: Int) {
         modifier = Modifier.fillMaxSize(),
         transitionSpec = {
           val d = if (targetState > initialState) 1 else -1
+          // 关系图 leaving: its saturated identity cards (often scrolled up under the status bar and the top buttons,
+          // each with a card-coloured shadow) used to stay near full strength for the first ~100 ms of the 200 ms
+          // fade-out while the incoming page was already fading in over them, so the top of 卡包 flashed with the
+          // map's cards. The map now drops out quickly (fast-start curve, 120 ms) and still slides as before; the
+          // incoming page and every other tab pair are unchanged.
+          val out = if (initialState == 2) fadeOut(tween(120, easing = LinearOutSlowInEasing)) else fadeOut(tween(200))
           val move = if (still) EnterTransition.None togetherWith ExitTransition.None
             else (slideInHorizontally(tween(300, easing = TabEase)) { d * slide } + fadeIn(tween(260, easing = LinearOutSlowInEasing))) togetherWith
-              (slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } + fadeOut(tween(200)))
+              (slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } + out)
           move using SizeTransform(clip = false)
         },
         label = "tabs",
