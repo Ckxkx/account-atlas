@@ -9,6 +9,8 @@ struct MapView: View {
   @Environment(\.selectedTab) private var tab
   @State private var drawn = false   // threads drawn in, nodes settled
   @State private var visible = false
+  /// the map's width, measured off the scroll view (not inside the animated content)
+  @State private var mapWidth: CGFloat = UIScreen.main.bounds.width
   /// 只看它: a double tap on a card shows only that card and its Apps (the focus), from the top
   @State private var zoom = false
   /// the last tap on a card, so a second tap on it within `dbl` upgrades to `zoom` (the first one has already acted)
@@ -35,6 +37,8 @@ struct MapView: View {
 
   var body: some View {
     NavigationStack {
+      // the width is measured once, outside the scroll content (mapWidth): a GeometryReader inside the map's frame
+      // re-ran the whole map body on every frame its height animated (a pick changes the column's height)
       ScrollViewReader { proxy in
         ScrollView {
           Color.clear.frame(height: 0).id("mapTop")
@@ -43,12 +47,17 @@ struct MapView: View {
           } else {
             let layout = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap)
             let place = layout.place(layout.resolve(focus), zoom: zoom)
-            GeometryReader { geo in content(layout, place, width: geo.size.width) }
-              .frame(height: place.height)
+            content(layout, place, width: mapWidth)
+              .frame(width: mapWidth, height: place.height, alignment: .topLeading)
               .padding(.top, 10).padding(.bottom, 40)
           }
         }
         .scrollIndicators(.hidden)
+        .background(GeometryReader { g in
+          Color.clear
+            .onAppear { if g.size.width > 0 { mapWidth = g.size.width } }
+            .onChange(of: g.size.width) { _, w in if w > 0 { mapWidth = w } }
+        })
         // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
         .onChange(of: zoom) { _, z in if z { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } } }
         // a picked card (one tap or 只看它) floats to the top of the map with its Apps and 详情, a picked App with
