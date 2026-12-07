@@ -139,4 +139,25 @@ class MapModelTest {
     assertEquals(plain.y, m.left(99, 64f, 12f, 30f).y)
     assertTrue(MapModel(AtlasData()).left(-1, 64f, 12f, 30f).y.isEmpty())
   }
+
+  /** 关系图 one tap on an App: the cards it is threaded to float together to the top of the left column, in their order */
+  @Test fun leftColumnPinsAnAppsCards() {
+    val m = MapModel(data)                                       // e1 | p1 p2 | w1 q1 f1
+    val a1 = m.apps.first { it.id == "a1" }                      // 12306: e1 + p1
+    assertEquals(listOf(0, 1), m.cardsOf(a1))
+    val l = m.left(m.cardsOf(a1), 64f, 12f, 30f)
+    assertEquals(listOf(22f, 98f, 204f, 310f, 386f, 462f), l.y)  // e1, p1 together on top; p2 and the rest below
+    assertEquals(listOf<Float?>(null, 182f, 288f), l.labelY)
+    assertNull(l.pinGroup)                                       // two groups on top: no single name above them
+    // one card (GitHub through the duplicate e2 -> node e1): the same as tapping that card
+    val a3 = m.apps.first { it.id == "a3" }
+    assertEquals(listOf(0), m.cardsOf(a3))
+    assertEquals(m.left(0, 64f, 12f, 30f).y, m.left(m.cardsOf(a3), 64f, 12f, 30f).y)
+    assertEquals(0, m.left(m.cardsOf(a3), 64f, 12f, 30f).pinGroup)
+    // a low card pinned by its App keeps the pinned-card layout
+    val a4 = m.apps.first { it.id == "a4" }
+    assertEquals(m.left(1, 64f, 12f, 30f).y, m.left(m.cardsOf(a4), 64f, 12f, 30f).y)
+    // nothing pinned: as laid out
+    assertEquals(m.left(-1, 64f, 12f, 30f).y, m.left(emptyList<Int>(), 64f, 12f, 30f).y)
+  }
 }

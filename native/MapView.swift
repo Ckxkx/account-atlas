@@ -51,9 +51,10 @@ struct MapView: View {
         .scrollIndicators(.hidden)
         // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
         .onChange(of: zoom) { _, z in if z { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } } }
-        // a picked card (one tap or 只看它) floats to the top of the map with its Apps and 详情: bring the top into view
+        // a picked card (one tap or 只看它) floats to the top of the map with its Apps and 详情, a picked App with
+        // its cards: bring the top into view
         .onChange(of: focus) { _, f in
-          if let f, !f.hasPrefix("a:") { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } }
+          if f != nil { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } }
         }
       }
       .navigationTitle("关系图")
@@ -312,7 +313,7 @@ struct MapLayout {
     }.map(\.element)
     // a gap (with its label) between the email, phone and login groups
     let groups = ids.map { $0.type == "email" ? 0 : $0.type == "phone" ? 1 : 2 }
-    let col = MapLayout.column(groups, pinned: nil, cardH: cardH, cardGap: cardGap, groupGap: groupGap)
+    let col = MapLayout.column(groups, pinned: [], cardH: cardH, cardGap: cardGap, groupGap: groupGap)
     var ay: [CGFloat] = []
     for j in apps.indices { ay.append(CGFloat(j) * (appH + appGap) + 22) }
     self.ids = ids; self.members = members; self.apps = apps; self.idY = col.y; self.labelY = col.labelY
@@ -320,39 +321,57 @@ struct MapLayout {
     self.cardH = cardH; self.cardGap = cardGap; self.groupGap = groupGap; self.appH = appH; self.appGap = appGap
     height = max(col.bottom, (ay.last ?? 22) + appH) + 10
   }
-  /// The left column for a pinned card (one tap / 只看它), or none for the column as laid out. A pinned card floats
-  /// to the very top with its group's name above it; the others keep their order below it, each group under its
-  /// own label again (a group whose only card is pinned has no label below). Same rule as MapModel.left (Android).
-  static func column(_ g: [Int], pinned: Int?, cardH: CGFloat, cardGap: CGFloat, groupGap: CGFloat, top: CGFloat = 22)
+  /// The left column with some cards pinned (one tap on a card: that card; one tap on an App: the cards it is
+  /// threaded to), or none for the column as laid out. Pinned cards float to the very top, in their own order, with
+  /// their group's name above them when they share one group; the others keep their order below, each group under
+  /// its own label again (a group whose cards are all pinned has no label below). Same rule as MapModel.left (Android).
+  static func column(_ g: [Int], pinned: [Int], cardH: CGFloat, cardGap: CGFloat, groupGap: CGFloat, top: CGFloat = 22)
     -> (y: [CGFloat], labelY: [CGFloat?], pinGroup: Int?, bottom: CGFloat) {
-    let pin = pinned.flatMap { g.indices.contains($0) ? $0 : nil }
-    let order = pin.map { p in [p] + g.indices.filter { $0 != p } } ?? Array(g.indices)
+    let pins = g.indices.filter { pinned.contains($0) }
+    let n = pins.count
+    let order = pins + g.indices.filter { !pins.contains($0) }
     var y = [CGFloat](repeating: 0, count: g.count), label = [CGFloat?](repeating: nil, count: 3)
     var gaps: CGFloat = 0, bottom = top
     for (r, k) in order.enumerated() {
-      let start = r == 0 || (pin != nil && r == 1) || g[k] != g[order[r - 1]]
+      let inPin = r < n
+      let start = r == 0 || r == n || (!inPin && g[k] != g[order[r - 1]])
       if start && r > 0 { gaps += groupGap }
       y[k] = CGFloat(r) * (cardH + cardGap) + gaps + top
-      if start && !(pin != nil && r == 0) { label[g[k]] = y[k] - top }
+      if start && !inPin { label[g[k]] = y[k] - top }
       bottom = y[k] + cardH
     }
-    return (y, label, pin.map { g[$0] }, bottom)
+    let pinGroup = n > 0 && pins.allSatisfy({ g[$0] == g[pins[0]] }) ? g[pins[0]] : nil
+    return (y, label, pinGroup, bottom)
   }
   /// A card picked with one tap: its Apps move together to the very top of the right column, the rest (dimmed)
   /// keep their order below them. Returns the App indices in row order. Same rule as MapModel.arrange (Android).
   static func arrange(count n: Int, linked: [Bool]) -> [Int] {
     (0..<n).filter { linked[$0] } + (0..<n).filter { !linked[$0] }
   }
-  /// where every node is drawn for a focus: none / an App → as laid out; a card → it at the very top of the left
+  /// where every node is drawn for a focus: none → as laid out; a card → it at the very top of the left
   /// column and its Apps at the top of the right one, the rest below in their order (short threads);
+  /// an App → it at the top of the right column and the cards it is threaded to at the top of the left one;
   /// a card in 只看它 (zoom) → only it and its Apps, from the top
   func place(_ f: String?, zoom: Bool) -> MapPlacement {
     var pl = MapPlacement(idY: idY, appY: appY, hiddenIds: [], hiddenApps: [], height: height, labelY: labelY, pinGroup: nil, zoom: false)
-    guard let f, !f.hasPrefix("a:"), let k0 = ids.firstIndex(where: { $0.id == f }) else { return pl }
+    guard let f else { return pl }
+    let p = appH + appGap
+    if f.hasPrefix("a:") {
+      guard let j0 = apps.firstIndex(where: { "a:" + $0.id == f }) else { return pl }
+      let own = Set(apps[j0].identityIds)
+      let pins = ids.indices.filter { k in (members[ids[k].id] ?? [ids[k].id]).contains(where: { own.contains($0) }) }
+      let col = MapLayout.column(groups, pinned: pins, cardH: cardH, cardGap: cardGap, groupGap: groupGap)
+      pl.idY = col.y; pl.labelY = col.labelY; pl.pinGroup = col.pinGroup
+      pl.height = max(col.bottom, (appY.last ?? 22) + appH) + 10
+      for (row, j) in MapLayout.arrange(count: apps.count, linked: apps.indices.map { $0 == j0 }).enumerated() {
+        pl.appY[j] = 22 + CGFloat(row) * p
+      }
+      return pl
+    }
+    guard let k0 = ids.firstIndex(where: { $0.id == f }) else { return pl }
     let g = Set(members[f] ?? [f])
     let linked = apps.map { $0.identityIds.contains(where: { g.contains($0) }) }
-    let p = appH + appGap
-    let col = MapLayout.column(groups, pinned: k0, cardH: cardH, cardGap: cardGap, groupGap: groupGap)
+    let col = MapLayout.column(groups, pinned: [k0], cardH: cardH, cardGap: cardGap, groupGap: groupGap)
     pl.idY = col.y; pl.labelY = col.labelY; pl.pinGroup = col.pinGroup
     pl.height = max(col.bottom, (appY.last ?? 22) + appH) + 10
     if !zoom {

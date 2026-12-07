@@ -106,21 +106,25 @@ fun MapScreen() {
   LaunchedEffect(model) { if (focus != f) focus = f; if (f == null || f.startsWith(MapModel.APP)) zoom = false }
   val zoomed = zoom && f != null && !f.startsWith(MapModel.APP)
   // a picked card (one tap or 只看它) brings the map back to its top, where the card, its Apps and 详情 now are
-  val picked = f?.takeIf { !it.startsWith(MapModel.APP) }
-  LaunchedEffect(picked) { if (picked != null) { if (still) scroll.scrollTo(0) else scroll.animateScrollTo(0) } }
+  // (a picked App too: it and the cards it is threaded to are at the top now)
+  LaunchedEffect(f) { if (f != null) { if (still) scroll.scrollTo(0) else scroll.animateScrollTo(0) } }
   val cardH = 64f; val cardGap = 12f; val appH = 46f; val appGap = 8f; val groupGap = 30f
   fun appY(j: Int) = j * (appH + appGap) + 22f
   // where every node goes for the focus: none / an App → as laid out; a card → it at the very top of the left
   // column and its Apps at the top of the right one, the rest dimmed below in their order (one tap, short threads);
   // a card in 只看它 → only it and its Apps, from the top
   val k0 = f?.let { id -> ids.indexOfFirst { it.id == id } } ?: -1
-  val leftCol = model.left(k0, cardH, cardGap, groupGap)
+  // a picked App: it at the top of the right column, the cards it is threaded to at the top of the left one
+  val pickedApp = model.focusedApp(f)
+  val j0 = pickedApp?.let { a -> apps.indexOfFirst { it.id == a.id } } ?: -1
+  val leftCol = if (pickedApp != null) model.left(model.cardsOf(pickedApp), cardH, cardGap, groupGap) else model.left(k0, cardH, cardGap, groupGap)
   val homeLabels = remember(model) { model.left(-1, cardH, cardGap, groupGap).labelY }
   val fullHeight = maxOf(leftCol.height, appY(maxOf(apps.size - 1, 0)) + appH) + 10f
   val linkedTo = if (k0 >= 0) apps.map { inNode(it, f!!) } else emptyList()
   val cardAt = leftCol.y
   val rowOf = IntArray(apps.size) { it }
   if (k0 >= 0 && !zoomed) model.arrange(linkedTo).forEachIndexed { row, j -> rowOf[j] = row }
+  if (j0 >= 0) model.arrange(apps.indices.map { it == j0 }).forEachIndexed { row, j -> rowOf[j] = row }
   if (k0 >= 0 && zoomed) { var row = 0; apps.indices.forEach { j -> if (linkedTo[j]) rowOf[j] = row++ } }
   val hiddenCard = { k: Int -> zoomed && k != k0 }
   val hiddenApp = { j: Int -> zoomed && !linkedTo[j] }
