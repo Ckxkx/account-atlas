@@ -201,7 +201,7 @@ struct MapView: View {
         let gone = pl.hiddenIds.contains(i.id)
         let shown: Double = cur == nil || cur == i.id || lit.contains(i.id) ? 1 : 0.4
         let scale: CGFloat = gone ? 0.94 : cur == i.id ? 1.04 : drawn ? 1 : 0.92
-        Button { tapCard(i.id, current: cur) } label: { mini(i, members: m.members[i.id] ?? [i.id], width: L) }
+        Button { tapCard(i.id, current: cur) } label: { face(i, members: m.members[i.id] ?? [i.id], width: L).equatable() }
           .buttonStyle(PressStyle())
           .opacity(drawn && !gone ? shown : 0)
           .scaleEffect(scale)
@@ -221,13 +221,8 @@ struct MapView: View {
           if zoom || cur == "a:" + a.id { store.route = .account(a.id) }
           else { withAnimation(move) { focus = "a:" + a.id } }
         } label: {
-          HStack(spacing: 8) {
-            AppIcon(name: a.name, domain: a.domain, icon: a.icon, size: 30)
-            Text(a.handle.map { store.handleText($0) } ?? a.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
-            Spacer(minLength: 0)
-          }
-          .padding(.horizontal, 8).frame(width: width - 16 - rx, height: appH)
-          .liquidPanel(RoundedRectangle(cornerRadius: 14, style: .continuous))
+          MapAppFace(name: a.name, domain: a.domain, icon: a.icon, text: a.handle.map { store.handleText($0) } ?? a.name,
+                     width: width - 16 - rx, height: appH).equatable()
         }
         .buttonStyle(PressStyle())
         .foregroundStyle(.primary)
@@ -264,15 +259,34 @@ struct MapView: View {
     let at = pl.labelY[g]
     return label(s).offset(x: 18, y: at ?? home).opacity(pl.zoom || at == nil ? 0 : 1).allowsHitTesting(false)
   }
-  func mini(_ i: Identity, members: [String], width: CGFloat) -> some View {
+  /// a card's face, from plain values: an Equatable view, so a pick (which only moves, dims and scales the cards)
+  /// never rebuilds the faces. Rebuilding ~60 faces on every tap held the main thread long enough that SwiftUI's
+  /// moves finished before their first frame: the cards jumped while the threads (render server) still glided.
+  func face(_ i: Identity, members: [String], width: CGFloat) -> MapCardFace {
     let n = Set(members.flatMap { store.accounts(of: $0).map(\.id) }).count
     let apple = members.contains { store.identity($0)?.isAppleID == true }
-    let tag = bindTags(store.binds(i))
-    let shape = CardShape(sim: i.isPhone)
-    return VStack(alignment: .leading, spacing: 2) {
+    return MapCardFace(identity: i, count: n, apple: apple, tag: bindTags(store.binds(i)), title: store.title(i),
+                       sub: i.label.isEmpty ? nil : store.display(i), tint: cardTint(i), width: width, height: cardH)
+  }
+}
+
+/// One card on 关系图 (identity, count, tags, colours): drawn only when one of these changes.
+struct MapCardFace: View, Equatable {
+  let identity: Identity
+  let count: Int
+  let apple: Bool
+  let tag: String
+  let title: String
+  let sub: String?
+  let tint: String
+  let width: CGFloat
+  let height: CGFloat
+  var body: some View {
+    let shape = CardShape(sim: identity.isPhone)
+    VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: 5) {
-        IdentityGlyph(identity: i, size: 11)
-        Text("\(n)").font(.system(size: 13, weight: .bold, design: .rounded))
+        IdentityGlyph(identity: identity, size: 11)
+        Text("\(count)").font(.system(size: 13, weight: .bold, design: .rounded))
         if apple { Image(systemName: "apple.logo").font(.system(size: 10, weight: .semibold)) }
         if !tag.isEmpty {
           Text(tag).font(.system(size: 9.5, weight: .semibold)).lineLimit(1)
@@ -280,14 +294,33 @@ struct MapView: View {
             .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
         }
       }.opacity(0.85)
-      Text(store.title(i)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
-      if !i.label.isEmpty { Text(store.display(i)).font(.system(size: 11)).lineLimit(1).opacity(0.75) }
+      Text(title).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+      if let sub { Text(sub).font(.system(size: 11)).lineLimit(1).opacity(0.75) }
     }
     .foregroundStyle(.white)
     .padding(.horizontal, 11)
-    .frame(width: width, height: cardH, alignment: .leading)
-    .background(skinGradient(cardTint(i)), in: shape)
-    .bakedShadow(shape, key: "mini\(i.isPhone)\(cardTint(i))", color: Color(hex: cardTint(i)).opacity(0.4), radius: 10, y: 5)
+    .frame(width: width, height: height, alignment: .leading)
+    .background(skinGradient(tint), in: shape)
+    .bakedShadow(shape, key: "mini\(identity.isPhone)\(tint)", color: Color(hex: tint).opacity(0.4), radius: 10, y: 5)
+  }
+}
+
+/// One App on 关系图: drawn only when its icon, name or size changes.
+struct MapAppFace: View, Equatable {
+  let name: String
+  let domain: String
+  let icon: String?
+  let text: String
+  let width: CGFloat
+  let height: CGFloat
+  var body: some View {
+    HStack(spacing: 8) {
+      AppIcon(name: name, domain: domain, icon: icon, size: 30)
+      Text(text).font(.system(size: 13, weight: .medium)).lineLimit(1)
+      Spacer(minLength: 0)
+    }
+    .padding(.horizontal, 8).frame(width: width, height: height)
+    .liquidPanel(RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 }
 
