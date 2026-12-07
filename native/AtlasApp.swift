@@ -49,7 +49,7 @@ struct RootView: View {
   @Environment(Store.self) var store
   @State private var tab = 0
   @State private var dir: CGFloat = 1
-  /// 启动画面「星轨划过」/ 经典「星图点亮」 (Splash.swift): on top for ≤ 1.2 s at launch; the alerts wait for it
+  /// 启动画面 (Splash.swift): the logo, then it fades into the first screen (≈ 0.6 s); the alerts wait for it
   @State private var splashOn = LaunchSplash.wanted
   private var updateOK: Bool { store.route == nil && store.tourStep == nil && store.mergeAsk == 0 && !AppLock.shared.blocking && !splashOn }
 

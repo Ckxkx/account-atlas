@@ -103,7 +103,7 @@ open class MainActivity : FragmentActivity() {
 
   override fun onCreate(savedInstanceState: Bundle?) {
     // 启动画面: the system splash (Theme.Atlas.Starting) goes as soon as the first frame is drawn; that frame
-    // is the 「星轨划过」 / 「星图点亮」 overlay at the same size and place, so there is no hand-over jump
+    // is the logo overlay (Splash.kt) at the same size and place on the same colour, so there is no hand-over jump
     val splash = installSplashScreen()
     if (android.os.Build.VERSION.SDK_INT >= 31) splash.setOnExitAnimationListener { it.remove() }
     super.onCreate(savedInstanceState)
@@ -162,6 +162,12 @@ fun AtlasRoot(startTab: Int) {
     val w = (view.context as? android.app.Activity)?.window ?: return@LaunchedEffect
     WindowCompat.getInsetsController(w, view).apply { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
   }
+  // 启动画面 follows the app's theme from the next launch on (Android 12+); after the splash and any theme-switch
+  // reveal are over, since handing it to the system is a configuration change
+  LaunchedEffect(Store.theme) {
+    kotlinx.coroutines.delay(1200)
+    Splash.applyNight(view.context.applicationContext, Store.theme)
+  }
   val scheme = if (dark) darkColorScheme(primary = p.accent, background = p.bg, surface = p.glassStrong, surfaceContainerHigh = hex("#2c2c2e"), error = p.red)
                else lightColorScheme(primary = p.accent, background = p.bg, surface = Color.White, surfaceContainerHigh = Color.White, error = p.red)
 
@@ -219,7 +225,7 @@ fun AtlasRoot(startTab: Int) {
         if (!AppLock.blocking && !Splash.on) CrashLogDialog()
         // 2.6 应用锁: the lock screen / app-switcher cover goes over everything (sheets and toasts included)
         LockOverlay()
-        // 启动画面「星轨划过」/ 经典「星图点亮」 (≤ 1.2 s, a tap skips it); dialogs above wait for it
+        // 启动画面: the logo, then it fades into the first screen (≈ 0.6 s, a tap skips the hold); dialogs above wait for it
         LaunchSplash()
         BackHandler(enabled = AppLock.blocking) { (view.context as? android.app.Activity)?.moveTaskToBack(true) }
         snap?.let { img ->
