@@ -1,0 +1,16 @@
+{
+  "version": "2.8",
+  "notes": [
+    "新 Logo「星轨」全面替换（三端），旧图标改为可选「经典」；卡包 ⇄ 全部 App 切换加滑动 + 淡入淡出动画；sw atlas-v41",
+    "iOS: content panels and 邮箱/手机号 bar drop live Liquid Glass (iOS 27 beta flashed black/white on tab switch and took down …",
+    "iOS: split pictureTint hue-bin pick so swiftc type-checks it",
+    "封面取色：灰黑为主的图取中性色，彩色图取主色相；iOS 邮箱/手机号切换去掉嵌套玻璃滑块（iOS 27 Beta 闪烁黑屏）；sw atlas-v40",
+    "运营商: 国际号码不再查大陆号段，手机号可手动选运营商；邮箱/社交账号卡可存本机密码",
+    "启动画面按 App 图标分两套：默认「星图点亮」，星轨「星轨划过」（iOS / 安卓）",
+    "Android: fix Check icon import and prefs ambiguity in flushPw",
+    "UX polish: password survives 撤销, multi-add 存密码 list, iOS show/hide, + 添加身份 follows filter, row actions in 全部 App, short…"
+  ],
+  "url": "https://wwbsj.lanzoup.com/b01i61dn1a",
+  "password": "0874",
+  "github": "https://github.com/Ckxkx/account-atlas/releases/latest"
+}
