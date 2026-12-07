@@ -48,6 +48,10 @@ struct MapView: View {
             let layout = MapLayout(store.index, cardH: cardH, cardGap: cardGap, appH: appH, appGap: appGap, groupGap: groupGap)
             let place = layout.place(layout.resolve(focus), zoom: zoom)
             content(layout, place, width: mapWidth)
+              // a pick (or 只看它) animates every card, App, group label and thread from here, by value: the moves
+              // no longer depend on the tap's withAnimation reaching the nodes (it didn't on iOS — the cards jumped
+              // in one frame while only the threads glided)
+              .animation(move, value: "\(focus ?? "")|\(zoom)")
               .frame(width: mapWidth, height: place.height, alignment: .topLeading)
               .padding(.top, 10).padding(.bottom, 40)
           }
