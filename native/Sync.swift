@@ -126,7 +126,7 @@ final class Sync: ObservableObject {
     if !(200..<300).contains(code) { throw SyncError.msg("\(name) 返回 \(code)") }
     return try JSONSerialization.jsonObject(with: data)
   }
-  private func readGist(_ id: String, token: String, prov: String, file: String = Sync.FILE) async throws -> String? {
+  private func readGist(_ id: String, token: String, prov: String, file: String = "atlas.enc.json") async throws -> String? {
     guard let g = try await api("/gists/" + id, token: token, prov: prov) as? [String: Any],
           let files = g["files"] as? [String: Any], let f = files[file] as? [String: Any] else { return nil }
     if let c = f["content"] as? String, (f["truncated"] as? Bool) != true { return c }
@@ -202,7 +202,7 @@ final class Sync: ObservableObject {
     }
   }
   /// nil text = no file yet
-  private func davRead(_ base: String, user: String, pass: String, file: String = Sync.FILE) async throws -> Remote {
+  private func davRead(_ base: String, user: String, pass: String, file: String = "atlas.enc.json") async throws -> Remote {
     let (data, h) = try await dav(base + Sync.DAV_DIR + file, user: user, pass: pass)
     // 坚果云 answers 409 (not 404) when the AccountAtlas folder itself doesn't exist yet
     if h.statusCode == 404 || h.statusCode == 409 { return Remote(text: nil) }
@@ -215,7 +215,7 @@ final class Sync: ObservableObject {
     if !(200..<300).contains(h.statusCode) && h.statusCode != 405 { throw Sync.davFail(h.statusCode, base) }
   }
   /// false = 412, someone else wrote in between (read, merge and try again)
-  private func davWrite(_ base: String, user: String, pass: String, content: String, etag: String?, mkdir: Bool = true, file: String = Sync.FILE) async throws -> Bool {
+  private func davWrite(_ base: String, user: String, pass: String, content: String, etag: String?, mkdir: Bool = true, file: String = "atlas.enc.json") async throws -> Bool {   // default = Sync.FILE
     let (_, h) = try await dav(base + Sync.DAV_DIR + file, method: "PUT", body: Data(content.utf8), user: user, pass: pass, ifMatch: etag)
     if h.statusCode == 412 { return false }
     // folder missing (deleted on the server, or first write): create it once and retry
