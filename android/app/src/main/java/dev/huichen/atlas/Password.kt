@@ -66,10 +66,13 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /*
- * 密码（仅本机）: an optional password per website / App, kept ONLY on this device.
+ * 密码: an optional password per website / App, kept in this device's Keystore.
  *
- * - Never in Account / AtlasData, so never in the data file, sync, backup export, widget, share card or logs.
+ * - Never in Account / AtlasData, so never in the data file, backup export, widget, share card or logs.
  *   Whether an account has one is answered by PwVault.has(account id).
+ * - 2.9: with 加密同步 on they also sync, end-to-end encrypted with the sync key in their own file (PwSync.kt).
+ *   A password pulled from another device waits in the sealed sync book and moves into the Keystore the first time
+ *   it is viewed or copied (that same fingerprint / screen-lock check encrypts it here).
  * - AES-256-GCM key in AndroidKeyStore (StrongBox when there is one), user authentication required:
  *   API 30+: for every single use (timeout 0, fingerprint / face of class 3 or the screen-lock PIN / pattern /
  *   password, BiometricPrompt with a CryptoObject); API 26-29: within 15 s of a screen-lock / class 3 check.
@@ -85,6 +88,7 @@ interface PwBlobs {
   fun put(id: String, v: String)
   fun remove(id: String)
   fun clear()
+  fun ids(): Set<String>
 }
 
 /** blob text: "1:" + base64(iv) + ":" + base64(ciphertext with GCM tag) */
@@ -139,6 +143,7 @@ private class PrefsBlobs(ctx: Context) : PwBlobs {
   override fun put(id: String, v: String) { p.edit().putString(id, v).commit() }
   override fun remove(id: String) { p.edit().remove(id).commit() }
   override fun clear() { p.edit().clear().commit() }
+  override fun ids(): Set<String> = p.all.keys.toSet()
 }
 
 private class SystemClip(ctx: Context) : ClipPort {
@@ -172,9 +177,38 @@ object PwVault {
   fun init(ctx: Context) {
     if (blobs == null) blobs = PrefsBlobs(ctx.applicationContext)
     if (clip == null) clip = SecretClip(SystemClip(ctx))
+    PwSync.init(ctx); SavedConns.init(ctx)
   }
-  fun has(id: String): Boolean = PwFormat.unpack(blobs?.get(id)) != null
-  fun delete(id: String) { blobs?.remove(id); version++ }
+  private fun inVault(id: String) = PwFormat.unpack(blobs?.get(id)) != null
+  /** saved here, or pulled from another device and not viewed yet */
+  fun has(id: String): Boolean = inVault(id) || PwSync.pending(id) != null
+  /** deleted by the user (or its entry is gone): the delete syncs to the other devices */
+  fun delete(id: String) { blobs?.remove(id); PwSync.noteDeleted(id); version++ }
+  /** sync pulled a newer password or a delete for these ids: the old copy in the Keystore goes, has() / open() use the book */
+  fun applySynced(changes: Map<String, PwItem>) {
+    if (changes.isEmpty()) return
+    changes.keys.forEach { blobs?.remove(it) }
+    version++
+  }
+  fun allIds(): Set<String> = blobs?.ids() ?: emptySet()
+  /** passwords in the Keystore that the sync book doesn't hold yet (saved by an older build, or while sync was off) */
+  fun unsynced(): List<String> = PwSync.unsynced((blobs?.ids() ?: emptySet()).filter { inVault(it) })
+  /** 加入同步: reads each one after authentication (one check per password on Android 11+) and adds it to the book */
+  fun addToSync(act: FragmentActivity, done: (Int) -> Unit) {
+    init(act)
+    val ids = unsynced()
+    var n = 0
+    fun next(i: Int) {
+      if (i >= ids.size) { done(n); return }
+      val id = ids[i]
+      val (iv, ct) = PwFormat.unpack(blobs?.get(id)) ?: return next(i + 1)
+      withCipher(act, "加入同步（${i + 1}/${ids.size}）", Cipher.DECRYPT_MODE, iv) { c ->
+        runCatching { c.updateAAD(id.toByteArray()); String(c.doFinal(ct)) }.onSuccess { PwSync.adopt(id, it); n++ }
+        next(i + 1)
+      }
+    }
+    next(0)
+  }
   /** 清空全部数据 / the screen lock was removed: every blob and the key */
   fun deleteAll() {
     blobs?.clear()
@@ -247,6 +281,7 @@ object PwVault {
         val ct = c.doFinal(pw.toByteArray())
         blobs?.put(id, PwFormat.pack(c.iv, ct))
       }.isSuccess
+      if (ok) PwSync.noteSaved(id, pw)
       version++
       if (!ok) Store.show("保存失败")
       done(ok)
@@ -256,7 +291,18 @@ object PwVault {
   /** opens account [id]'s password after authentication; [got] only runs on success */
   fun open(act: FragmentActivity, id: String, title: String, got: (String) -> Unit) {
     init(act)
-    val (iv, ct) = PwFormat.unpack(blobs?.get(id)) ?: return
+    val blob = PwFormat.unpack(blobs?.get(id))
+    if (blob == null) {
+      // from another device: shown after the same check, and moved into this device's Keystore with it
+      val p = PwSync.pending(id) ?: return
+      withCipher(act, title, Cipher.ENCRYPT_MODE, null) { c ->
+        runCatching { c.updateAAD(id.toByteArray()); blobs?.put(id, PwFormat.pack(c.iv, c.doFinal(p.toByteArray()))) }
+        version++
+        got(p)
+      }
+      return
+    }
+    val (iv, ct) = blob
     withCipher(act, title, Cipher.DECRYPT_MODE, iv) { c ->
       runCatching { c.updateAAD(id.toByteArray()); String(c.doFinal(ct)) }
         .onSuccess(got).onFailure { Store.show("无法解开这个密码") }
@@ -321,12 +367,12 @@ fun PasswordSection(accountId: String) {
       }
     }
   }
-  T("只存在这台设备的系统钥匙串里，查看要验证指纹、面部或锁屏密码；不同步、不备份、不导出。", 12f, color = pal.tertiary,
+  T("存在这台设备的系统钥匙串里，查看要验证指纹、面部或锁屏密码；开着加密同步时会端到端加密同步到你的其他设备（网页版看不到），不备份、不导出。", 12f, color = pal.tertiary,
     modifier = Modifier.fillMaxWidth().padding(horizontal = 36.dp).padding(top = 6.dp))
   if (editing && !AppLock.blocking) PasswordDialog(has, { editing = false }) { pw ->
     act?.let { PwVault.save(it, accountId, pw) { ok -> if (ok) { editing = false; Store.show(if (has) "已修改密码" else "已保存密码") } } }
   }
-  if (askDelete) Confirm("删除这个密码？", "只删除保存在这台设备上的密码，不影响你在那个网站上的账号。", "删除", { askDelete = false }) {
+  if (askDelete) Confirm("删除这个密码？", (if (Sync.on) "开了同步的其他设备上也会一起删除，" else "只删除保存的密码，") + "不影响你在那个网站上的账号。", "删除", { askDelete = false }) {
     PwVault.delete(accountId); shown = null; Store.show("已删除密码")
   }
 }
@@ -353,7 +399,7 @@ private fun PasswordDialog(replacing: Boolean, onDismiss: () -> Unit, onSave: (S
             Icon(if (visible) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility, if (visible) "隐藏" else "显示",
               Modifier.press(0.9f) { visible = !visible }.padding(8.dp))
           })
-        T("只存在这台设备上，保存时需要验证一次。", 12f, color = pal.secondary, modifier = Modifier.padding(top = 8.dp))
+        T("保存时需要验证一次；开着加密同步时会加密同步到你的其他设备。", 12f, color = pal.secondary, modifier = Modifier.padding(top = 8.dp))
       }
     },
     confirmButton = { TextButton({ if (text.isNotEmpty()) onSave(text) }, enabled = text.isNotEmpty()) { Text("保存") } },
@@ -389,7 +435,7 @@ fun PwBatchSheet(ids: List<String>) {
         }
       }
     }
-    T("密码只存在这台设备上，不同步、不备份。不想存的可以跳过。", 12f, color = pal.tertiary,
+    T("密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。不想存的可以跳过。", 12f, color = pal.tertiary,
       modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp).padding(top = 8.dp))
     Row(Modifier.padding(top = 18.dp).press { Store.pop() }.glass(RoundedCornerShape(50)).padding(horizontal = 22.dp, vertical = 10.dp)) {
       T("完成", 15f, FontWeight.SemiBold, pal.accent)

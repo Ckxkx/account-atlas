@@ -141,7 +141,7 @@ struct SettingsSheet: View {
     Section {
       VStack(spacing: 6) {
         Text("账号星图").font(.system(size: 15, weight: .semibold))
-        Text("密码只存本机钥匙串，不同步不备份 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary)
+        Text("密码存本机钥匙串，开同步时端到端加密同步，不备份 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary)
       }.frame(maxWidth: .infinity)
     }.listRowBackground(Color.clear)
   }
@@ -167,6 +167,7 @@ struct SettingsSheet: View {
     .confirmationDialog("清空全部数据？", isPresented: $askWipe, titleVisibility: .visible) {
       Button("清空全部数据", role: .destructive) {
         store.saveRestorePoint("wipe")
+        PwSync.wipe(Sync.vaultIds(store), propagate: sync.on)   // with sync on, the passwords go on the other devices too
         PwKeychain.deleteAll()   // 本机保存的密码 too (they were never in the restore point)
         store.mutate("已清空") { s in s.identities = []; s.accounts = [] }
         store.setKind(store.kind); dismiss()
@@ -401,6 +402,45 @@ struct SyncView: View {
   @State private var busy = false
   @State private var error = ""
   @State private var askOff = false
+  @State private var saved: [SavedConn] = []
+  @State private var joining: String? = nil
+  @State private var askForget: SavedConn? = nil
+  @State private var unsynced = 0
+  @State private var pwCount = 0
+
+  private func reload() {
+    saved = SavedConns.all()
+    unsynced = sync.on ? PwSync.unsynced(Sync.vaultIds(store)).count : 0
+    pwCount = PwSync.book().values.filter { $0.p != nil && !$0.dead }.count
+  }
+  private func fill(_ s: SavedConn) {
+    prov = s.provider; token = s.token; pass = s.pass ?? ""; davUser = s.user ?? ""; davUrl = s.url ?? ""
+    davPick = Sync.DAV_PRESETS.first(where: { !$0.url.isEmpty && $0.url == davUrl })?.id ?? (s.provider == "webdav" ? "custom" : "")
+  }
+  private func addPasswords() {
+    let ids = PwSync.unsynced(Sync.vaultIds(store))
+    guard !ids.isEmpty else { return }
+    Task {
+      let got = await PwKeychain.readMany(ids, reason: "把本机保存的密码加入同步")
+      for (id, p) in got { PwSync.adopt(id, p) }
+      reload()
+      if !got.isEmpty { store.show("已加入 \(got.count) 个密码，正在同步"); await sync.run(); reload() }
+    }
+  }
+  private func reconnect(_ s: SavedConn) {
+    busy = true; joining = s.id; error = ""
+    Task {
+      do {
+        let found = try await sync.reconnect(s)
+        store.setKind(store.kind)
+        store.show(found ? "已重新连接，云端数据已合并" : "同步已开启")
+      } catch {
+        // expired token, changed 同步密码, server moved…: the normal form, filled in, with the reason
+        fill(s); self.error = ((error as? SyncError)?.errorDescription ?? error.localizedDescription) + "。已帮你填好，改一下再开启。"
+      }
+      busy = false; joining = nil; reload()
+    }
+  }
 
   var body: some View {
     Form {
@@ -418,8 +458,30 @@ struct SyncView: View {
           }.padding(.vertical, 4)
           Button("立即同步") { Task { await sync.run() } }.disabled(sync.state == "syncing")
         }
-        Section { Button("关闭同步", role: .destructive) { askOff = true } } footer: { Text("关闭后这台设备不再同步，云端和本机的数据都会保留。") }
+        Section {
+          if unsynced > 0 { Button("把本机的 \(unsynced) 个密码加入同步") { addPasswords() } }
+          else { Text(pwCount > 0 ? "已同步 \(pwCount) 个密码" : "还没有保存密码").foregroundStyle(.secondary) }
+        } header: { Text("网站密码") } footer: {
+          Text("保存在本机的网站与 App 密码会先用同步密码加密，再单独存一份到你的同步空间，其他设备开同步后就能看到（网页版看不到）。查看和复制仍要验证\(AppLock.biometryName)。" + (unsynced > 0 ? "以前存的密码要验证一次才能加入。" : ""))
+        }
+        Section { Button("关闭同步", role: .destructive) { askOff = true } } footer: { Text("关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次点一下就能重新开启。") }
       } else {
+        if !saved.isEmpty {
+          Section {
+            ForEach(saved) { s in
+              Button { if !busy { reconnect(s) } } label: {
+                HStack {
+                  Image(systemName: "icloud").foregroundStyle(Color.accentColor)
+                  Text(SavedConns.label(s)).foregroundStyle(.primary).lineLimit(1)
+                  Spacer()
+                  if joining == s.id { ProgressView() } else { Text("连接").bold().foregroundStyle(busy ? Color.secondary : Color.accentColor) }
+                }
+              }
+              .swipeActions { Button("忘记", role: .destructive) { askForget = s }.tint(.red) }
+              .contextMenu { Button("忘记", systemImage: "trash", role: .destructive) { askForget = s } }
+            }
+          } header: { Text("已保存的连接") } footer: { Text("点一下直接重新开启，不用再填令牌和同步密码；它们只保存在这台设备的钥匙串里。左滑或长按可以忘记。") }
+        }
         Section {
           Picker("同步方式", selection: $prov) {
             Text("Gitee · 国内直连").tag("gitee")
@@ -485,9 +547,15 @@ struct SyncView: View {
       }
     }
     .navigationTitle("加密同步").navigationBarTitleDisplayMode(.inline)
+    .onAppear { reload() }
+    .onChange(of: sync.on) { _, _ in reload() }
+    .onChange(of: sync.state) { _, _ in reload() }
     .confirmationDialog("关闭同步？", isPresented: $askOff, titleVisibility: .visible) {
-      Button("关闭同步", role: .destructive) { sync.disable() }
-    }
+      Button("关闭同步", role: .destructive) { sync.disable(); reload() }
+    } message: { Text("关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次可以一键重新开启。") }
+    .confirmationDialog(askForget.map { "忘记「\(SavedConns.label($0))」？" } ?? "", isPresented: Binding(get: { askForget != nil }, set: { if !$0 { askForget = nil } }), titleVisibility: .visible) {
+      Button("忘记", role: .destructive) { if let s = askForget { SavedConns.forget(s.id); store.show("已忘记") }; askForget = nil; reload() }
+    } message: { Text("会从这台设备删除保存的令牌和同步密码，云端的数据不受影响。以后要连接需要重新填写。") }
   }
 }
 
