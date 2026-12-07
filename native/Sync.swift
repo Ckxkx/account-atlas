@@ -36,6 +36,8 @@ final class Sync: ObservableObject {
   private var busy = false, again = false
   private var timer: DispatchWorkItem?
   weak var store: Store?
+  /// the app's one Sync, so a password change (PwSync) can ask for a sync
+  static weak var shared: Sync?
 
   var on: Bool { conf != nil }
   var provider: String { conf?.provider ?? "github" }
@@ -57,6 +59,7 @@ final class Sync: ObservableObject {
   }
 
   init() {
+    defer { Sync.shared = self }
     if let s = UserDefaults.standard.string(forKey: "atlas.sync"), let d = s.data(using: .utf8), let c = try? JSONDecoder().decode(SyncConf.self, from: d) {
       conf = c; at = c.at ?? 0; state = "idle"
       if let k = Data(base64Encoded: c.key) { key = SymmetricKey(data: k) } else { state = "error"; err = "本机的同步信息损坏，请重新开启" }
@@ -123,9 +126,9 @@ final class Sync: ObservableObject {
     if !(200..<300).contains(code) { throw SyncError.msg("\(name) 返回 \(code)") }
     return try JSONSerialization.jsonObject(with: data)
   }
-  private func readGist(_ id: String, token: String, prov: String) async throws -> String? {
+  private func readGist(_ id: String, token: String, prov: String, file: String = "atlas.enc.json") async throws -> String? {
     guard let g = try await api("/gists/" + id, token: token, prov: prov) as? [String: Any],
-          let files = g["files"] as? [String: Any], let f = files[Sync.FILE] as? [String: Any] else { return nil }
+          let files = g["files"] as? [String: Any], let f = files[file] as? [String: Any] else { return nil }
     if let c = f["content"] as? String, (f["truncated"] as? Bool) != true { return c }
     if let raw = f["raw_url"] as? String, let u = URL(string: raw) { return String(data: try await URLSession.shared.data(from: u).0, encoding: .utf8) }
     return nil
@@ -199,8 +202,8 @@ final class Sync: ObservableObject {
     }
   }
   /// nil text = no file yet
-  private func davRead(_ base: String, user: String, pass: String) async throws -> Remote {
-    let (data, h) = try await dav(base + Sync.DAV_DIR + Sync.FILE, user: user, pass: pass)
+  private func davRead(_ base: String, user: String, pass: String, file: String = "atlas.enc.json") async throws -> Remote {
+    let (data, h) = try await dav(base + Sync.DAV_DIR + file, user: user, pass: pass)
     // 坚果云 answers 409 (not 404) when the AccountAtlas folder itself doesn't exist yet
     if h.statusCode == 404 || h.statusCode == 409 { return Remote(text: nil) }
     if !(200..<300).contains(h.statusCode) { throw Sync.davFail(h.statusCode, base) }
@@ -212,13 +215,13 @@ final class Sync: ObservableObject {
     if !(200..<300).contains(h.statusCode) && h.statusCode != 405 { throw Sync.davFail(h.statusCode, base) }
   }
   /// false = 412, someone else wrote in between (read, merge and try again)
-  private func davWrite(_ base: String, user: String, pass: String, content: String, etag: String?, mkdir: Bool = true) async throws -> Bool {
-    let (_, h) = try await dav(base + Sync.DAV_DIR + Sync.FILE, method: "PUT", body: Data(content.utf8), user: user, pass: pass, ifMatch: etag)
+  private func davWrite(_ base: String, user: String, pass: String, content: String, etag: String?, mkdir: Bool = true, file: String = "atlas.enc.json") async throws -> Bool {   // default = Sync.FILE
+    let (_, h) = try await dav(base + Sync.DAV_DIR + file, method: "PUT", body: Data(content.utf8), user: user, pass: pass, ifMatch: etag)
     if h.statusCode == 412 { return false }
     // folder missing (deleted on the server, or first write): create it once and retry
     if (h.statusCode == 404 || h.statusCode == 409) && mkdir {
       try await davMkdir(base, user: user, pass: pass)
-      return try await davWrite(base, user: user, pass: pass, content: content, etag: etag, mkdir: false)
+      return try await davWrite(base, user: user, pass: pass, content: content, etag: etag, mkdir: false, file: file)
     }
     if !(200..<300).contains(h.statusCode) { throw Sync.davFail(h.statusCode, base) }
     return true
@@ -306,6 +309,7 @@ final class Sync: ObservableObject {
       state = "idle"; err = ""; at = nowMS(); conf?.at = at; persistConf()
       // 卡片背景: own pictures ride along on WebDAV only (a gist can't hold them); never an error of the sync
       if c.provider == "webdav" { await syncPics(c, key: k) }
+      await syncPw(c, key: k)
     } catch {
       state = "error"; err = (error as? SyncError)?.errorDescription ?? (error is CryptoKitError ? "同步密码不对" : "同步失败")
     }
@@ -315,7 +319,8 @@ final class Sync: ObservableObject {
 
   /// returns true when existing data was found in the cloud
   /// WebDAV: `raw` is the 应用密码, `url` / `user` the server and account
-  func enable(token raw: String, pass: String, prov: String, url: String? = nil, user: String? = nil) async throws -> Bool {
+  /// `known`: salt + key of a saved connection (reconnect without the 同步密码 when it is not stored)
+  func enable(token raw: String, pass: String, prov: String, url: String? = nil, user: String? = nil, known: (String, SymmetricKey)? = nil) async throws -> Bool {
     guard let store else { return false }
     let token = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     let isDav = prov == "webdav"
@@ -341,9 +346,13 @@ final class Sync: ObservableObject {
       guard let env = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let s = env["salt"] as? String,
             let sd = Data(base64Encoded: s) else { throw SyncError.msg("云端的同步文件损坏") }
       salt = s
-      k = await Task.detached { Sync.derive(pass, salt: sd) }.value
+      if let known, known.0 == s { k = known.1 }
+      else if pass.isEmpty { throw SyncError.msg("请输入同步密码") }
+      else { k = await Task.detached { Sync.derive(pass, salt: sd) }.value }
       do { _ = try Sync.open(text, key: k) } catch { throw SyncError.msg("同步密码不对（和第一次设置的不一样）") }
       foundRemote = true
+    } else if pass.isEmpty, let known {
+      salt = known.0; k = known.1
     } else {
       var b = [UInt8](repeating: 0, count: 16); _ = SecRandomCopyBytes(kSecRandomDefault, 16, &b)
       salt = Data(b).base64EncodedString()
@@ -369,13 +378,111 @@ final class Sync: ObservableObject {
     conf = SyncConf(provider: prov, token: token, salt: salt, key: keyData.base64EncodedString(), gistId: gid, at: 0, url: isDav ? base : nil, user: isDav ? u : nil)
     key = k; persistConf(); state = "idle"
     UserDefaults.standard.removeObject(forKey: Sync.PICS_UP)   // a new sync config: every picture is uploaded to it again
+    if let c = conf { SavedConns.remember(Sync.saved(c, pass: pass.isEmpty ? nil : pass)) }
     await run()
     return foundRemote
   }
 
+  private static func saved(_ c: SyncConf, pass: String?) -> SavedConn {
+    SavedConn(provider: c.provider ?? "github", token: c.token, pass: pass, salt: c.salt, key: c.key, url: c.url, user: c.user, gistId: c.gistId, at: Int64(nowMS()))
+  }
+
+  /// 关闭同步: this device stops syncing, the connection is remembered (已保存的连接)
   func disable() {
+    if let c = conf { SavedConns.remember(Sync.saved(c, pass: nil)) }
     conf = nil; key = nil; state = "off"; err = ""; persistConf()
     UserDefaults.standard.removeObject(forKey: Sync.PICS_UP)
+  }
+
+  /// one tap on a saved connection: the normal enable path with the saved values
+  func reconnect(_ s: SavedConn) async throws -> Bool {
+    var known: (String, SymmetricKey)? = nil
+    if let salt = s.salt, let kd = s.key.flatMap({ Data(base64Encoded: $0) }) { known = (salt, SymmetricKey(data: kd)) }
+    return try await enable(token: s.token, pass: s.pass ?? "", prov: s.provider, url: s.url, user: s.user, known: known)
+  }
+
+  // MARK: 密码同步 (PwSync.swift): the passwords' own encrypted file, never inside atlas.enc.json
+  private var pwLooked: String? = nil
+  private var pwHinted = false
+  private static func sealText(_ plain: Data, key k: SymmetricKey, salt: String) throws -> String {
+    let box = try AES.GCM.seal(plain, using: k)
+    let iv = box.nonce.withUnsafeBytes { Data($0) }
+    let env: [String: Any] = ["v": 1, "salt": salt, "iv": iv.base64EncodedString(), "ct": (box.ciphertext + box.tag).base64EncodedString(), "at": nowMS()]
+    return String(data: try JSONSerialization.data(withJSONObject: env), encoding: .utf8) ?? ""
+  }
+  private static func openText(_ text: String, key k: SymmetricKey) throws -> Data {
+    guard let o = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+          let ivs = o["iv"] as? String, let cts = o["ct"] as? String,
+          let iv = Data(base64Encoded: ivs), let ct = Data(base64Encoded: cts), ct.count > 16 else { throw SyncError.msg("同步文件格式不对") }
+    let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct.prefix(ct.count - 16), tag: ct.suffix(16))
+    return try AES.GCM.open(box, using: k)
+  }
+  private static func saltOf(_ text: String) -> String? {
+    ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])?["salt"] as? String
+  }
+  /// after the data file: merge this device's password book with the cloud's. Never turns the status into an error.
+  private func syncPw(_ c: SyncConf, key k: SymmetricKey) async {
+    do {
+      var tries = 0
+      while true {
+        let r = try await readPw(c)
+        let text = r.text
+        // a file sealed under another 同步密码 (salt) can't be opened by anyone syncing now: it is replaced
+        let stale = text == nil || Sync.saltOf(text!) != c.salt
+        let remote: [String: PwItem] = try stale ? [:] : PwMerge.decode(Sync.openText(text!, key: k))
+        let local = PwSync.book()
+        let merged = PwMerge.merge(local, remote)
+        if merged != local { PwSync.adoptMerged(merged) }
+        let up = PwMerge.uploadable(merged)
+        if (stale && !up.isEmpty) || (!stale && up != PwMerge.uploadable(remote)) {
+          let content = try Sync.sealText(PwMerge.encode(up), key: k, salt: c.salt)
+          let ok = try await writePw(c, content: content, etag: tries < 2 ? r.etag : nil)
+          if !ok { tries += 1; continue }
+        }
+        break
+      }
+    } catch {
+      // offline / server refused / unreadable file: the data sync is fine, passwords are tried again next run
+    }
+    // an older build's passwords are not in the book yet: they need one Face ID to be added
+    if !pwHinted, let store {
+      pwHinted = true   // checked once per launch
+      let n = PwSync.unsynced(Sync.vaultIds(store)).count
+      if n > 0 { store.show("本机有 \(n) 个密码还没加入同步，去 设置 › 加密同步 里加入") }
+    }
+  }
+  /// the ids that can have a password here: every account and every identity's own key
+  static func vaultIds(_ store: Store) -> [String] {
+    let d = store.realData
+    return (d.accounts.map(\.id) + d.identities.map { PwKeychain.identityKey($0.id) }).filter { PwKeychain.has($0) }
+  }
+  private func readPw(_ c: SyncConf) async throws -> Remote {
+    if c.provider == "webdav" { return try await davRead(c.url ?? "", user: c.user ?? "", pass: c.token, file: PwSync.FILE) }
+    let prov = c.provider ?? "github"
+    var id = PwSync.gist(for: c.gistId)
+    if id == nil && pwLooked != c.gistId {
+      // once per run of the app: is there a pw gist from another device?
+      let list = (try await api("/gists?per_page=100", token: c.token, prov: prov) as? [[String: Any]]) ?? []
+      if let g = list.first(where: { (($0["files"] as? [String: Any])?[PwSync.FILE]) != nil }) {
+        id = (g["id"] as? String) ?? (g["id"] as? Int).map { String($0) }
+      }
+      pwLooked = c.gistId
+      if let id { PwSync.setGist(id, for: c.gistId) }
+    }
+    guard let id else { return Remote(text: nil) }
+    do { return Remote(text: try await readGist(id, token: c.token, prov: prov, file: PwSync.FILE)) }
+    catch { PwSync.setGist(nil, for: c.gistId); pwLooked = nil; throw error }
+  }
+  private func writePw(_ c: SyncConf, content: String, etag: String?) async throws -> Bool {
+    if c.provider == "webdav" { return try await davWrite(c.url ?? "", user: c.user ?? "", pass: c.token, content: content, etag: etag, file: PwSync.FILE) }
+    let prov = c.provider ?? "github"
+    if let id = PwSync.gist(for: c.gistId) {
+      _ = try await api("/gists/" + id, method: "PATCH", body: ["description": PwSync.DESC, "files": [PwSync.FILE: ["content": content]]], token: c.token, prov: prov)
+      return true
+    }
+    let made = try await api("/gists", method: "POST", body: ["description": PwSync.DESC, "public": false, "files": [PwSync.FILE: ["content": content]]], token: c.token, prov: prov) as? [String: Any]
+    if let id = (made?["id"] as? String) ?? (made?["id"] as? Int).map({ String($0) }) { PwSync.setGist(id, for: c.gistId) }
+    return true
   }
 
   // MARK: 卡片背景 pictures (WebDAV only, docs/card-backgrounds.md)

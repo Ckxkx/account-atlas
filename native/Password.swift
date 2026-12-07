@@ -4,9 +4,11 @@ import Security
 import LocalAuthentication
 import UniformTypeIdentifiers
 
-/// 密码（仅本机）: an optional password per website / App, kept ONLY in this device's Keychain.
+/// 密码: an optional password per website / App, kept in this device's Keychain.
 ///
-/// - Never in Account / AtlasData, so never in the data file, sync, backup export, widget, share card or logs.
+/// - Never in Account / AtlasData, so never in the data file, backup export, widget, share card or logs.
+/// - 2.9: with 加密同步 on they also sync, end-to-end encrypted with the sync key in their own file (PwSync.swift);
+///   one pulled from another device is written into this Keychain with the same protection.
 ///   Whether an account has one is a Keychain lookup by account id (attributes only, no secret, no prompt).
 /// - kSecClassGenericPassword, service dev.huichen.atlas.pw, account = account id, not synchronizable,
 ///   kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly (never in iCloud Keychain, never in an iTunes / Finder or
@@ -37,8 +39,14 @@ enum PwKeychain {
     return s == errSecSuccess || s == errSecInteractionNotAllowed
   }
 
-  /// writes (or replaces) the password. nil = saved; otherwise what to tell the user.
+  /// writes (or replaces) the password. nil = saved; otherwise what to tell the user. The change syncs.
   static func save(_ id: String, _ pw: String) -> String? {
+    let e = store(id, pw)
+    if e == nil { PwSync.noteSaved(id, pw) }
+    return e
+  }
+  /// writes it without telling sync (a password that came from sync)
+  static func store(_ id: String, _ pw: String) -> String? {
     var err: Unmanaged<CFError>?
     guard let ac = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly, .userPresence, &err) else {
       return "无法使用系统钥匙串"
@@ -73,7 +81,29 @@ enum PwKeychain {
     }.value
   }
 
-  static func delete(_ id: String) { SecItemDelete(base(id) as CFDictionary) }
+  /// deleted by the user (or its entry is gone): the delete syncs to the other devices
+  static func delete(_ id: String) { remove(id); PwSync.noteDeleted(id) }
+  /// removes it without telling sync (a delete that came from sync)
+  static func remove(_ id: String) { SecItemDelete(base(id) as CFDictionary) }
+
+  /// 加入同步: one Face ID / passcode check, then every listed password is read with that same context
+  static func readMany(_ ids: [String], reason: String) async -> [String: String] {
+    let ctx = LAContext()
+    ctx.localizedCancelTitle = "取消"
+    guard await AppLock.shared.authenticate(reason, context: ctx) else { return [:] }
+    return await Task.detached { () -> [String: String] in
+      var out: [String: String] = [:]
+      for id in ids {
+        var q = base(id)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        q[kSecUseAuthenticationContext as String] = ctx
+        var r: CFTypeRef?
+        if SecItemCopyMatching(q as CFDictionary, &r) == errSecSuccess, let d = r as? Data, let s = String(data: d, encoding: .utf8) { out[id] = s }
+      }
+      return out
+    }.value
+  }
 
   /// 清空全部数据: every saved password
   static func deleteAll() {
@@ -129,7 +159,7 @@ struct PasswordSection: View {
       }
       .frame(maxWidth: .infinity, alignment: .leading)
       .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
-      Text("仅存本机，用\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "/")锁屏密码解锁查看")
+      Text("存本机钥匙串，用\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "/")锁屏密码解锁查看；开着加密同步时会端到端加密同步到其他设备")
         .font(.system(size: 12)).foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 6)
     }
@@ -153,7 +183,7 @@ struct PasswordSection: View {
     }
     .confirmationDialog("删除这个密码？", isPresented: $askDelete, titleVisibility: .visible) {
       Button("删除", role: .destructive) { PwKeychain.delete(accountId); shown = nil; has = PwKeychain.has(accountId); store.show("已删除密码") }
-    } message: { Text("只删除保存在这台设备上的密码，不影响你在那个网站上的账号。") }
+    } message: { Text((PwSync.syncOn ? "开了同步的其他设备上也会一起删除，" : "只删除保存的密码，") + "不影响你在那个网站上的账号。") }
   }
 
   private func copy(_ p: String) {
@@ -199,7 +229,7 @@ struct PwEntrySheet: View {
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
         .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous))
-        Text("只存在这台设备的钥匙串里，不同步、不备份。").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 4)
+        Text("存在这台设备的钥匙串里，开着加密同步时会加密同步到你的其他设备，不备份。").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 4)
         Spacer(minLength: 0)
       }
       .padding(.horizontal, 20).padding(.top, 8)
@@ -255,7 +285,7 @@ struct PwBatchSheet: View {
               .contentShape(Rectangle())
             }.buttonStyle(PressStyle(scale: 0.98)).disabled(done)
           }
-          Text("密码只存在这台设备的钥匙串里，不同步、不备份。不想存的可以跳过。").font(.system(size: 12)).foregroundStyle(.tertiary)
+          Text("密码存在这台设备的钥匙串里，开着加密同步时会加密同步到你的其他设备，不备份。不想存的可以跳过。").font(.system(size: 12)).foregroundStyle(.tertiary)
             .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
         }.padding(.horizontal, 16).padding(.top, 8)
       }
