@@ -9,7 +9,10 @@ struct BackupDoc: FileDocument {
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
+/// 我的 (3.0): a tab of its own. Up top the 年报 and 分享 cards and the everyday switches as tiles, then the rest
+/// in three groups (同步与备份 / 整理 / 帮助与关于). Still opens as a sheet for old routes (inTab: false).
 struct SettingsSheet: View {
+  var inTab = false
   @Environment(Store.self) var store
   @EnvironmentObject var sync: Sync
   @Environment(\.dismiss) var dismiss
@@ -32,14 +35,18 @@ struct SettingsSheet: View {
   }
   private var settingsForm: some View {
     Form {
-      topSections
-      lockSection
-      midSections
+      heroSection
+      quickSection
+      dataSection
+      tidySection
+      aboutSection
       endSections
     }
     .tint(.accentColor)
-    .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } }
+    .contentMargins(.top, 4, for: .scrollContent)
+    .modifier(MeEnter(inTab: inTab))
+    .navigationTitle("我的").navigationBarTitleDisplayMode(inTab ? .large : .inline)
+    .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } } }
     .navigationDestination(isPresented: $exportForm) { ExportView() }
   }
 
@@ -56,7 +63,81 @@ struct SettingsSheet: View {
       if err != nil { DispatchQueue.main.async { appIcon = old } }
     }
   }
-  @ViewBuilder private var topSections: some View {
+  private var stats: String {
+    let d = store.realData
+    let i = d.identities.filter { !$0.isDemo }.count, a = d.accounts.filter { $0.demo != true }.count
+    return i == 0 && a == 0 ? "还没有记录，从卡包右上角的 + 开始" : "\(i) 个身份 · \(a) 个网站与 App"
+  }
+  private func openReport() {
+    let y = YearReport.defaultYear()
+    if inTab { store.openYearReport(y); return }
+    // the report is full screen over the app: close this sheet first, then open it
+    store.route = nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { store.openYearReport(y) }
+  }
+
+  @ViewBuilder private var heroSection: some View {
+    Section {
+      VStack(spacing: 12) {
+        HStack(spacing: 12) {
+          Image(uiImage: UIImage(named: "LogoStar") ?? UIImage(systemName: "sparkles")!)
+            .resizable().frame(width: 48, height: 48).clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+          VStack(alignment: .leading, spacing: 2) {
+            Text("账号星图").font(.system(size: 18, weight: .bold))
+            Text(stats).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1)
+          }
+          Spacer(minLength: 0)
+        }
+        HStack(spacing: 12) {
+          Button(action: openReport) {
+            MeCard(title: "\(String(YearReport.defaultYear())) 星图年报", sub: YearReport.inSeason() ? "回顾这一年" : "这一年到现在", icon: "sparkles", bright: true)
+          }.buttonStyle(PressStyle(scale: 0.96))
+          Button { store.route = .share } label: {
+            MeCard(title: "分享我的星图", sub: "生成一张卡片图片", icon: "square.and.arrow.up", bright: false)
+          }.buttonStyle(PressStyle(scale: 0.96))
+        }
+      }
+    } footer: { Text("年报和分享卡片只用这台设备上的数据，默认不显示任何邮箱和号码。") }
+    .listRowBackground(Color.clear)
+    .listRowInsets(EdgeInsets(top: 6, leading: 0, bottom: 6, trailing: 0))
+  }
+
+  private var themeName: String { store.theme == "light" ? "浅色" : store.theme == "system" ? "跟随系统" : "深色" }
+  @ViewBuilder private var quickSection: some View {
+    let ok = AppLock.available()
+    Section {
+      LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
+        // 2.6: with the 应用锁 on, showing every value (turning this off) asks for Face ID / passcode first
+        MeTile(title: "隐藏账号", state: store.maskValues ? "已开启" : "已关闭", icon: "eye.slash", on: store.maskValues) {
+          if store.maskValues { lock.reveal { withAnimation(Motion.smooth) { store.maskValues = false } } }
+          else { withAnimation(Motion.smooth) { store.maskValues = true } }
+        }
+        MeTile(title: "隐藏用户名", state: store.hideNames ? "已开启" : "已关闭", icon: "person.crop.circle.badge.xmark", on: store.hideNames) {
+          withAnimation(Motion.smooth) { store.hideNames.toggle() }
+        }
+        MeTile(title: "应用锁", state: lock.enabled ? "已开启" : ok ? "已关闭" : "需要锁屏密码", icon: lock.enabled ? "lock.fill" : "lock.open", on: lock.enabled) {
+          guard ok || lock.enabled else { return }
+          let v = !lock.enabled
+          Task { await lock.setEnabled(v) }
+        }
+        MeTile(title: "外观", state: themeName, icon: "circle.lefthalf.filled", on: false) {
+          ThemeFX.set(store.theme == "dark" ? "light" : store.theme == "light" ? "system" : "dark", store: store)
+        }
+      }
+      .listRowBackground(Color.clear)
+      .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+      if lock.enabled {
+        Picker(selection: Binding(get: { lock.relockSec }, set: { lock.setRelock($0) })) {
+          ForEach(AppLock.relockOptions, id: \.self) { s in Text(AppLock.relockName(s)).tag(s) }
+        } label: { Label("重新锁定", systemImage: "timer") }
+      }
+    } footer: {
+      Text(ok ? "账号默认打码，卡片上的眼睛可以临时显示。应用锁开启后，打开账号星图和查看完整账号要验证\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "或")锁屏密码。"
+           : "账号默认打码，卡片上的眼睛可以临时显示。应用锁要先在系统设置中设置锁屏密码。")
+    }
+  }
+
+  @ViewBuilder private var dataSection: some View {
     Section {
       NavigationLink { SyncView() } label: {
         HStack {
@@ -65,48 +146,9 @@ struct SettingsSheet: View {
           Text(syncStatus).foregroundStyle(.secondary).font(.system(size: 14))
         }
       }
-    }
-    Section {
-      // 2.6: with the 应用锁 on, showing every value (turning this off) asks for Face ID / passcode first
-      Toggle(isOn: Binding(get: { store.maskValues }, set: { v in
-        if v { withAnimation(Motion.smooth) { store.maskValues = true } } else { lock.reveal { withAnimation(Motion.smooth) { store.maskValues = false } } }
-      })) { Label("默认隐藏账号", systemImage: "eye.slash") }
-      Toggle(isOn: Binding(get: { store.hideNames }, set: { v in store.hideNames = v }).animation(Motion.smooth)) { Label("隐藏用户名", systemImage: "person.crop.circle.badge.xmark") }
-      Picker(selection: Binding(get: { store.theme }, set: { ThemeFX.set($0, store: store) })) {
-        Text("深色").tag("dark")
-        Text("浅色").tag("light")
-        Text("跟随系统").tag("system")
-      } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
-      // 2.7 可更换图标 / 2.8 新 Logo: 星轨 = AppIcon (or the 2.7 alternate AppIconStar), 经典 = AppIconClassic
-      // (all compiled by actool, see ios.yml)
-      Picker(selection: Binding(get: { appIcon }, set: { setAppIcon($0) })) {
-        Text("星轨").tag("")
-        Text("经典").tag("AppIconClassic")
-      } label: { Label("App 图标", systemImage: "app.badge") }
-      NavigationLink { OrderView() } label: { Label("调整卡片顺序", systemImage: "arrow.up.arrow.down") }
-      NavigationLink { CategoriesView() } label: { Label("分类管理", systemImage: "folder") }
-      Button { store.startTour(firstRun: false) } label: { Label("操作演示", systemImage: "hand.tap") }
-    } footer: { Text("账号默认打码，卡片上的眼睛可以临时显示，App 退到后台会重新打码。") }
-  }
-  @ViewBuilder private var midSections: some View {
-    Section {
-      Button {
-        // the report is full screen over the app: close this sheet first, then open it
-        let y = YearReport.defaultYear()
-        store.route = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { store.yearReport = y }
-      } label: { Label("\(String(YearReport.defaultYear())) 星图年报", systemImage: "sparkles") }
-      Button { store.route = .share } label: { Label("分享我的星图", systemImage: "square.and.arrow.up.on.square") }
-    } footer: { Text("生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。年报只读这台设备上的数据，不上传。") }
-    Section {
       // 2.6: exporting always asks for Face ID / passcode first, then offers a password for the file
       Button { Task { if await lock.require("导出备份") { exportForm = true } } } label: { Label("导出备份", systemImage: "square.and.arrow.up") }
       Button { importing = true } label: { Label("导入备份", systemImage: "square.and.arrow.down") }
-      if store.hasDemo {
-        Button(role: .destructive) { store.clearDemo() } label: { Label("清除示例数据", systemImage: "xmark.bin") }
-      } else {
-        Button { askDemo = true } label: { Label("载入示例", systemImage: "text.badge.plus") }.disabled(!store.canLoadDemo)
-      }
       if let t = store.restoreTitle {
         Button { askRestore = true } label: {
           HStack {
@@ -116,23 +158,47 @@ struct SettingsSheet: View {
           }
         }
       }
-    } footer: {
+      if store.hasDemo {
+        Button(role: .destructive) { store.clearDemo() } label: { Label("清除示例数据", systemImage: "xmark.bin") }
+      } else {
+        Button { askDemo = true } label: { Label("载入示例", systemImage: "text.badge.plus") }.disabled(!store.canLoadDemo)
+      }
+    } header: { Text("同步与备份") } footer: {
       Text("备份是 JSON 文件，和网页版通用。" + (store.hasDemo ? "" : sync.on ? "开着同步时不能载入示例。" : store.hasReal ? "已经有自己的数据时不能载入示例，免得和真实数据混在一起。" : ""))
     }
   }
-  @ViewBuilder private var endSections: some View {
+
+  @ViewBuilder private var tidySection: some View {
     Section {
+      NavigationLink { OrderView() } label: { Label("调整卡片顺序", systemImage: "arrow.up.arrow.down") }
+      NavigationLink { CategoriesView() } label: { Label("分类管理", systemImage: "folder") }
+      // 2.7 可更换图标 / 2.8 新 Logo: 星轨 = AppIcon (or the 2.7 alternate AppIconStar), 经典 = AppIconClassic
+      // (all compiled by actool, see ios.yml)
+      Picker(selection: Binding(get: { appIcon }, set: { setAppIcon($0) })) {
+        Text("星轨").tag("")
+        Text("经典").tag("AppIconClassic")
+      } label: { Label("App 图标", systemImage: "app.badge") }
+    } header: { Text("整理") }
+  }
+
+  @ViewBuilder private var aboutSection: some View {
+    Section {
+      Button { store.startTour(firstRun: false) } label: { Label("操作演示", systemImage: "hand.tap") }
+      // 软件更新: its own page (checks when opened; 自动检查更新 is there too)
+      NavigationLink { SoftwareUpdateView() } label: {
+        HStack {
+          Label("软件更新", systemImage: "arrow.triangle.2.circlepath")
+          Spacer()
+          Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).map { "当前 " + $0 } ?? "").foregroundStyle(.secondary).font(.system(size: 14))
+        }
+      }
       Link(destination: URL(string: "https://wwbsj.lanzoup.com/b01i61dn1a")!) {
         HStack {
           Label("下载新版本", systemImage: "arrow.up.forward.app")
           Spacer()
-          Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).map { "当前 " + $0 } ?? "").foregroundStyle(.secondary)
+          Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
         }
       }
-      // 软件更新: its own page (checks when opened; 自动检查更新 is there too)
-      NavigationLink { SoftwareUpdateView() } label: { Label("软件更新", systemImage: "arrow.triangle.2.circlepath") }
-    } footer: { Text("在蓝奏云下载，密码 0874。直接覆盖安装，数据不会丢失。") }
-    Section {
       Link(destination: URL(string: "https://github.com/Ckxkx/account-atlas")!) {
         HStack {
           Label("源代码 / GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
@@ -140,14 +206,17 @@ struct SettingsSheet: View {
           Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
         }
       }
-    }
+    } header: { Text("帮助与关于") } footer: { Text("新版本在蓝奏云下载，密码 0874。直接覆盖安装，数据不会丢失。") }
+  }
+
+  @ViewBuilder private var endSections: some View {
     Section {
       Button(role: .destructive) { askWipe = true } label: { Label("清空全部数据", systemImage: "trash") }
     }
     Section {
       VStack(spacing: 6) {
         Text("账号星图").font(.system(size: 15, weight: .semibold))
-        Text("密码存本机钥匙串，开同步时端到端加密同步，不备份 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary)
+        Text("密码存本机钥匙串，开同步时端到端加密同步，不备份 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center)
       }.frame(maxWidth: .infinity)
     }.listRowBackground(Color.clear)
   }
@@ -182,7 +251,7 @@ struct SettingsSheet: View {
     .alert("导入备份？", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })) {
       Button("导入") { if let d = pendingImport, store.importBackup(d) { dismiss() }; pendingImport = nil }
       Button("取消", role: .cancel) { pendingImport = nil }
-    } message: { Text("导入会替换现在的 \(store.data.identities.count) 个身份和 \(store.data.accounts.count) 个网站与 App。替换前的数据会先存一份，可以在设置里恢复。") }
+    } message: { Text("导入会替换现在的 \(store.data.identities.count) 个身份和 \(store.data.accounts.count) 个网站与 App。替换前的数据会先存一份，可以在「我的」里恢复。") }
     .alert("载入示例数据？", isPresented: $askDemo) {
       Button("载入") { store.loadDemo(); dismiss() }
       Button("取消", role: .cancel) {}
@@ -222,22 +291,6 @@ struct SettingsSheet: View {
         encImport = nil
         store.show("这不是账号星图的备份文件")
       }
-    }
-  }
-
-  // 2.6 应用锁
-  @ViewBuilder var lockSection: some View {
-    let ok = AppLock.available()
-    Section {
-      Toggle(isOn: Binding(get: { lock.enabled }, set: { v in Task { await lock.setEnabled(v) } })) { Label("应用锁", systemImage: "lock") }
-        .disabled(!ok && !lock.enabled)
-      if lock.enabled {
-        Picker(selection: Binding(get: { lock.relockSec }, set: { lock.setRelock($0) })) {
-          ForEach(AppLock.relockOptions, id: \.self) { s in Text(AppLock.relockName(s)).tag(s) }
-        } label: { Label("重新锁定", systemImage: "timer") }
-      }
-    } footer: {
-      Text(ok ? "打开账号星图、或离开后再回来时，要验证\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "或")锁屏密码。开启后，查看完整账号也要先验证。" : "请先在系统设置中设置锁屏密码")
     }
   }
 
@@ -620,4 +673,68 @@ struct ExportView: View {
       if let out { doc = BackupDoc(data: out); exporting = true } else { error = "加密失败" }
     }
   }
+}
+
+/// 我的: the two big cards up top (年报 bright, 分享 plain)
+private struct MeCard: View {
+  let title: String, sub: String, icon: String, bright: Bool
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      Image(systemName: icon).font(.system(size: 18, weight: .bold))
+        .foregroundStyle(bright ? Color.white : Color.accentColor)
+        .frame(width: 36, height: 36)
+        .background(bright ? Color.white.opacity(0.2) : Color.accentColor.opacity(0.14), in: Circle())
+      Spacer(minLength: 12)
+      Text(title).font(.system(size: 16, weight: .bold)).foregroundStyle(bright ? Color.white : Color.primary).lineLimit(1).minimumScaleFactor(0.8)
+      Text(sub).font(.system(size: 12, weight: .medium)).foregroundStyle(bright ? Color.white.opacity(0.8) : Color.secondary).lineLimit(1).padding(.top, 2)
+    }
+    .padding(14)
+    .frame(maxWidth: .infinity, minHeight: 116, alignment: .leading)
+    .background {
+      if bright {
+        ZStack(alignment: .topTrailing) {
+          LinearGradient(colors: [Color(hex: "#2a1260"), Color(hex: "#c0306a"), Color(hex: "#ff8a00")], startPoint: .topLeading, endPoint: .bottomTrailing)
+          Image(systemName: "sparkle").font(.system(size: 54, weight: .black)).foregroundStyle(.white.opacity(0.14)).offset(x: 6, y: -6)
+        }
+      } else {
+        Color(uiColor: .secondarySystemGroupedBackground)
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+    .contentShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+  }
+}
+
+/// 我的: one everyday switch as a tile (tap to flip; 外观 steps through its three choices)
+private struct MeTile: View {
+  let title: String, state: String, icon: String, on: Bool
+  let action: () -> Void
+  var body: some View {
+    Button(action: action) {
+      HStack(spacing: 10) {
+        Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+          .foregroundStyle(on ? Color.white : Color.accentColor)
+          .frame(width: 32, height: 32)
+          .background(on ? Color.accentColor : Color.accentColor.opacity(0.14), in: Circle())
+          .contentTransition(.symbolEffect(.replace))
+        VStack(alignment: .leading, spacing: 1) {
+          Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(.primary).lineLimit(1)
+          Text(state).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1).contentTransition(.numericText())
+        }
+        Spacer(minLength: 0)
+      }
+      .padding(.horizontal, 12).frame(height: 60)
+      .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+    .buttonStyle(PressStyle(scale: 0.95))
+    .sensoryFeedback(.selection, trigger: on)
+    .accessibilityValue(state)
+  }
+}
+
+/// the tab's content slides in like 卡包 / 全部 App; as a sheet nothing extra
+private struct MeEnter: ViewModifier {
+  let inTab: Bool
+  func body(content: Content) -> some View { if inTab { content.tabContentEnter(3) } else { content } }
 }

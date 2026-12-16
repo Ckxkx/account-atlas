@@ -657,6 +657,11 @@ final class Store {
   var route: Route? = nil
   /// 星图年报 (YearReport.swift): the year shown full screen, nil = closed
   var yearReport: Int? = nil
+  /// a tab another part of the app wants shown (3 = 我的, e.g. from the 应用锁 tip)
+  var tabRequest: Int? = nil
+  /// 星图年报 opens and closes without the system cover slide: the report fades itself in and out (YearReportView)
+  func openYearReport(_ y: Int) { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { yearReport = y } }
+  func closeYearReport() { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { yearReport = nil } }
   var toast: Toast? = nil {
     // the 撤销 for a deleted entry is gone once its toast is (timed out, swiped away, tapped or replaced)
     didSet { if !pwPending.isEmpty && oldValue?.id != toast?.id && toast?.id != pwPendingToast { flushPw() } }
@@ -1078,7 +1083,7 @@ final class Store {
     for k in d.identities.indices { d.identities[k].demo = true }
     for k in d.accounts.indices { d.accounts[k].demo = true; d.accounts[k].category = catOr(d.accounts[k].category) }
     let have = Set(data.identities.map(\.id) + data.accounts.map(\.id))
-    mutate("已载入示例，可在「设置」里清除") { s in
+    mutate("已载入示例，可在「我的」里清除") { s in
       s.identities += d.identities.filter { !have.contains($0.id) }
       s.accounts += d.accounts.filter { !have.contains($0.id) }
     }

@@ -117,7 +117,6 @@ struct TopButtons: ToolbarContent {
           Button { store.route = .picker(store.active?.id) } label: { Label("添加网站或 App", systemImage: "square.grid.2x2") }
         } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) }
       }
-      Button { store.route = .settings } label: { Image(systemName: "ellipsis") }
     }
   }
 }

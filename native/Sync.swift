@@ -448,7 +448,7 @@ final class Sync: ObservableObject {
     if !pwHinted, let store {
       pwHinted = true   // checked once per launch
       let n = PwSync.unsynced(Sync.vaultIds(store)).count
-      if n > 0 { store.show("本机有 \(n) 个密码还没加入同步，去 设置 › 加密同步 里加入") }
+      if n > 0 { store.show("本机有 \(n) 个密码还没加入同步，去 我的 › 加密同步 里加入") }
     }
   }
   /// the ids that can have a password here: every account and every identity's own key

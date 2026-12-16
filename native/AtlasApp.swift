@@ -107,6 +107,8 @@ struct RootView: View {
       WalletView().tag(0).tabItem { Label("卡包", systemImage: "rectangle.stack.fill") }
       SitesView().tag(1).tabItem { Label("全部 App", systemImage: "square.grid.2x2.fill") }
       MapView().tabEnter(2, tab: tab, dir: dir).tag(2).tabItem { Label("关系图", systemImage: "point.3.connected.trianglepath.dotted") }
+      // 3.0: 设置 is a tab now (年报、分享、开关 up top, the rest grouped), not a sheet behind the ⋯ button
+      SettingsSheet(inTab: true).tag(3).tabItem { Label("我的", systemImage: "person.crop.circle.fill") }
     }
     .environment(\.selectedTab, tab)
     .environment(\.tabDir, dir)
@@ -115,15 +117,19 @@ struct RootView: View {
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
     .sheet(item: Binding(get: { store.route }, set: { r in store.route = r })) { r in sheet(r) }
     .fullScreenCover(isPresented: yearShown) { yearCover }
+    // an old route to the 设置 sheet, or a tip asking for it, shows the 我的 tab instead
+    .onChange(of: store.route) { _, r in if r == .settings { store.route = nil; go(3) } }
+    .onChange(of: store.tabRequest) { _, t in if let t { store.route = nil; go(t); store.tabRequest = nil } }
   }
 
   // 星图年报 (YearReport.swift)
   private var yearShown: Binding<Bool> {
-    Binding(get: { store.yearReport != nil && store.route == nil }, set: { if !$0 { store.yearReport = nil } })
+    Binding(get: { store.yearReport != nil && store.route == nil }, set: { if !$0 { store.closeYearReport() } })
   }
   @ViewBuilder private var yearCover: some View {
     if let y = store.yearReport {
-      YearReportView(year: y) { store.yearReport = nil }.environment(store)
+      YearReportView(year: y) { store.closeYearReport() }.environment(store)
+        .presentationBackground(.clear)
     }
   }
 
@@ -152,7 +158,7 @@ struct RootView: View {
       switch d.string(forKey: "atlasRoute") {
       case "picker": store.route = .picker(store.active?.id)
       case "identity": if let i = store.active { store.route = .identity(i.id) }
-      case "settings": store.route = .settings
+      case "settings": tab = 3
       case "new": store.route = .newIdentity("email")
       default: break
       }

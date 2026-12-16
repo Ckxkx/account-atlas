@@ -119,7 +119,7 @@ import LocalAuthentication
   func setRelock(_ s: Int) { relockSec = s; UserDefaults.standard.set(s, forKey: "atlas.lockAfter") }
 
   /// One plain line, once ever: with 3+ of their own identities / apps and the lock off, suggest it.
-  /// Tapping it opens 设置. No address, number or name in it. Returns true when it was shown.
+  /// Tapping it opens 我的. No address, number or name in it. Returns true when it was shown.
   func maybeTip(_ store: Store) -> Bool {
     let d = UserDefaults.standard
     guard !enabled, !d.bool(forKey: "atlas.lockTip"), !store.firstRun, !store.recovered, !store.sandbox, store.tourStep == nil else { return false }
@@ -127,7 +127,7 @@ import LocalAuthentication
     let n = store.data.identities.filter { !demo.contains($0.id) }.count + store.data.accounts.filter { !demo.contains($0.id) }.count
     guard n >= 3, Self.available() else { return false }
     d.set(true, forKey: "atlas.lockTip")
-    store.tip("建议开启应用锁，保护你的账号信息") { [weak store] in store?.route = .settings }
+    store.tip("建议开启应用锁，保护你的账号信息") { [weak store] in store?.tabRequest = 3 }
     return true
   }
 }

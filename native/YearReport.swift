@@ -124,7 +124,7 @@ enum YearReportInvite {
     let y = YearReport.defaultYear(), key = "atlas.year.invited.\(y)", d = UserDefaults.standard
     guard !d.bool(forKey: key), store.realData.accounts.filter({ $0.demo != true }).count >= 3 else { return false }
     d.set(true, forKey: key)
-    store.show("你的 \(y) 星图年报生成好了", action: "去看看") { [weak store] in store?.yearReport = y }
+    store.show("你的 \(y) 星图年报生成好了", action: "去看看") { [weak store] in store?.openYearReport(y) }
     return true
   }
 }
@@ -149,6 +149,9 @@ struct YearReportView: View {
   let year: Int
   let close: () -> Void
   @State private var at = 0
+  @State private var dir: CGFloat = 1
+  /// the report fades and settles in over the app, and fades back out before the cover goes (no slide up / down)
+  @State private var appeared = false
   @State private var report: YearReport? = nil
 
   var body: some View {
@@ -157,13 +160,23 @@ struct YearReportView: View {
     let k = min(at, pages.count - 1)
     ZStack {
       Color.black.ignoresSafeArea()
-      YRPageView(page: pages[k], r: r, index: k).id(k)
-        .transition(.opacity)
+      // the page background cross-fades a little slower than the words, so two pages never cut against each other
+      YRPageBackground(page: pages[k], seed: k * 31 + r.year).id("bg\(k)")
+        .transition(.opacity.animation(reduceMotion ? nil : .easeInOut(duration: 0.5)))
+      YRPageView(page: pages[k], r: r, index: k, dir: dir).id(k)
+        .transition(reduceMotion ? .opacity : .asymmetric(
+          insertion: .opacity.animation(.easeOut(duration: 0.2)),
+          removal: .opacity.combined(with: .offset(x: -28 * dir)).combined(with: .scale(scale: 0.97)).animation(.easeIn(duration: 0.22))))
       tapLayer(pages.count)
       chrome(k, pages.count, r)
     }
+    .opacity(appeared ? 1 : 0)
+    .scaleEffect(appeared || reduceMotion ? 1 : 1.04)
     .preferredColorScheme(.dark)
-    .onAppear { if report == nil { report = YearReport.build(store.realData, year: year, catOrder: store.index.allCategories) } }
+    .onAppear {
+      if report == nil { report = YearReport.build(store.realData, year: year, catOrder: store.index.allCategories) }
+      withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0)) { appeared = true }
+    }
     .sensoryFeedback(.selection, trigger: at)
   }
 
@@ -183,7 +196,13 @@ struct YearReportView: View {
   func go(_ d: Int, _ n: Int) {
     let to = max(0, min(n - 1, at + d))
     guard to != at else { return }
-    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { at = to }
+    dir = to > at ? 1 : -1
+    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { at = to }
+  }
+
+  func leave() {
+    withAnimation(.easeIn(duration: 0.22)) { appeared = false }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.22) { close() }
   }
 
   func tapLayer(_ n: Int) -> some View {
@@ -191,7 +210,8 @@ struct YearReportView: View {
       Color.clear.contentShape(Rectangle())
         .onTapGesture(coordinateSpace: .local) { p in go(p.x > g.size.width * 0.33 ? 1 : -1, n) }
         .gesture(DragGesture(minimumDistance: 30).onEnded { v in
-          if abs(v.translation.width) > 60 { go(v.translation.width < 0 ? 1 : -1, n) }
+          if abs(v.translation.width) > 60 && abs(v.translation.width) > abs(v.translation.height) { go(v.translation.width < 0 ? 1 : -1, n) }
+          else if v.translation.height > 120 { leave() }
         })
     }
   }
@@ -201,6 +221,7 @@ struct YearReportView: View {
       HStack(spacing: 4) {
         ForEach(0..<n, id: \.self) { i in
           Capsule().fill(Color.white.opacity(i <= k ? 0.92 : 0.25)).frame(height: 3)
+            .animation(.easeOut(duration: 0.3), value: k)
         }
       }
       HStack(spacing: 8) {
@@ -209,7 +230,7 @@ struct YearReportView: View {
         Text("星图年报").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
         Text("\(String(year))").font(.system(size: 14, weight: .bold)).foregroundStyle(Color(hex: "#ffd60a"))
         Spacer()
-        Button(action: close) {
+        Button(action: leave) {
           Image(systemName: "xmark").font(.system(size: 14, weight: .bold)).foregroundStyle(.white)
             .frame(width: 34, height: 34).background(Color.white.opacity(0.16), in: Circle())
         }.accessibilityLabel("关闭")
@@ -240,47 +261,41 @@ private struct YRPageView: View {
   let page: YRPage
   let r: YearReport
   let index: Int
+  var dir: CGFloat = 1
   @State private var shown = false
 
-  var colors: (String, String) {
-    switch page {
-    case .cover: return ("#07071c", "#2d1260")
-    case .empty: return ("#0b1a3a", "#1f1b78")
-    case .year: return ("#0a3cff", "#3b1fb8")
-    case .timeline: return ("#1a1060", "#b0306a")
-    case .identities: return ("#1c0a2e", "#a8401c")
-    case .months: return ("#002b3d", "#008f88")
-    case .small: return ("#05051a", "#232070")
-    case .keyword: return ("#ff7a00", "#e0245e")
-    case .health: return ("#062a20", "#138a4a")
-    case .summary: return ("#0c0c14", "#2a1a4a")
-    }
-  }
 
   var body: some View {
-    ZStack {
-      LinearGradient(colors: [Color(hex: colors.0), Color(hex: colors.1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-      YRStars(seed: index * 31 + r.year)
-      VStack(alignment: .leading, spacing: 0) { content }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .padding(.horizontal, 28).padding(.top, 76).padding(.bottom, 90)
+    GeometryReader { g in
+      // content sits a little above the middle of the space between the top bar and the buttons: no page is
+      // a short block stuck to the top with half the screen empty under it. Short screens scale the page down.
+      let avail = g.size.height - 70 - 84
+      let sc = min(1, max(0.78, avail / 640))
+      VStack(alignment: .leading, spacing: 0) {
+        Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) { content }
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .scaleEffect(sc, anchor: .leading)
+        Spacer(minLength: 0)
+        Spacer(minLength: 0).frame(maxHeight: max(0, avail * 0.16))
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+      .padding(.horizontal, 28).padding(.top, 70).padding(.bottom, 84)
     }
-    .onAppear { if reduceMotion { shown = true } else { withAnimation(.easeOut(duration: 0.9)) { shown = true } } }
+    .onAppear { if reduceMotion { shown = true } else { withAnimation(.easeOut(duration: 0.6).delay(0.08)) { shown = true } } }
   }
 
   func rise<V: View>(_ step: Int, @ViewBuilder _ v: () -> V) -> some View {
-    v().opacity(shown ? 1 : 0).offset(y: shown ? 0 : 36)
-      .animation(reduceMotion ? nil : .spring(duration: 0.7, bounce: 0.1).delay(Double(step) * 0.12), value: shown)
+    v().opacity(shown ? 1 : 0).offset(x: shown ? 0 : 22 * dir, y: shown ? 0 : 14)
+      .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.08).delay(0.08 + Double(step) * 0.07), value: shown)
   }
 
   @ViewBuilder var content: some View {
     switch page {
     case .cover: cover
     case .empty:
-      Spacer()
       rise(0) { YRHeadline("星图还空着") }
       rise(1) { YRBody("添加第一个邮箱或手机号，再记下它注册过的 App，明年这里就有你的故事了。") }
-      Spacer(); Spacer()
     case .year: yearPage
     case .timeline: timeline
     case .identities: identities
@@ -291,16 +306,15 @@ private struct YRPageView: View {
     case .summary:
       rise(0) { YRKicker("我的 \(String(r.year))") }
       rise(1) { YRSummaryCard(r: r).frame(maxWidth: .infinity).padding(.top, 10) }
+      rise(2) { Text("点右下角分享这张卡片").font(.system(size: 13, weight: .medium)).foregroundStyle(.white.opacity(0.6)).frame(maxWidth: .infinity).padding(.top, 14) }
     }
   }
 
   @ViewBuilder var cover: some View {
-    Spacer()
     rise(0) { Text("回顾我的").font(.system(size: 40, weight: .black)).foregroundStyle(.white) }
     rise(1) { YRSticker(text: String(r.year), size: 104).rotationEffect(.degrees(-4)) }
     rise(2) { Text("账号星图").font(.system(size: 40, weight: .black)).foregroundStyle(.white) }
     rise(3) { YRBody("这一年你在哪些地方留下了账号，用了哪些身份，都在这几页里。只用这台设备上的数据，不上传。").padding(.top, 8) }
-    Spacer(); Spacer()
   }
 
   @ViewBuilder var yearPage: some View {
@@ -359,7 +373,7 @@ private struct YRPageView: View {
     if let a = r.lateNight {
       rise(1) { YRHeadline("最晚的一次\n是 \(hm(a))") }
       rise(2) { YRBody("\(md(Date(timeIntervalSince1970: a.createdAt / 1000)))深夜，你还在记「\(a.name)」。早点睡呀。") }
-      Spacer().frame(height: 34)
+      Color.clear.frame(height: 30)
     }
     if r.streak >= 2 {
       rise(3) { YRBig(n: "\(r.streak)", unit: "天连续添加") }
@@ -386,7 +400,33 @@ private struct YRPageView: View {
       rise(0) { YRKicker("星图体检") }
       rise(1) { YRHeadline("\(h.total) 个 App\n都靠这一个\(i.kindName)") }
       rise(2) { YRBody("「\(store.title(i))」是你的顶梁柱。记得给它开两步验证，换手机号或者忘记密码时，这一串都会受影响。") }
-      rise(3) { YRBody(AppLock.shared.enabled ? "应用锁开着，做得好。" : "小建议：设置 › 应用锁，给星图本身也上把锁。").padding(.top, 20) }
+      rise(3) { YRBody(AppLock.shared.enabled ? "应用锁开着，做得好。" : "小建议：我的 › 应用锁，给星图本身也上把锁。").padding(.top, 20) }
+    }
+  }
+}
+
+/// The page's gradient and star field, its own view so it can cross-fade on its own timing
+private struct YRPageBackground: View {
+  let page: YRPage
+  let seed: Int
+  var colors: (String, String) {
+    switch page {
+    case .cover: return ("#07071c", "#2d1260")
+    case .empty: return ("#0b1a3a", "#1f1b78")
+    case .year: return ("#0a3cff", "#3b1fb8")
+    case .timeline: return ("#1a1060", "#b0306a")
+    case .identities: return ("#1c0a2e", "#a8401c")
+    case .months: return ("#002b3d", "#008f88")
+    case .small: return ("#05051a", "#232070")
+    case .keyword: return ("#ff7a00", "#e0245e")
+    case .health: return ("#062a20", "#138a4a")
+    case .summary: return ("#0c0c14", "#2a1a4a")
+    }
+  }
+  var body: some View {
+    ZStack {
+      LinearGradient(colors: [Color(hex: colors.0), Color(hex: colors.1)], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
+      YRStars(seed: seed)
     }
   }
 }
@@ -433,14 +473,14 @@ private struct YRTimelineRow: View {
     HStack(alignment: .top, spacing: 16) {
       VStack(spacing: 0) {
         Circle().fill(Color(hex: "#ffb3d9")).frame(width: 12, height: 12).padding(.top, 8)
-        if !last { Rectangle().fill(Color.white.opacity(0.28)).frame(width: 2, height: 78) }
+        if !last { Rectangle().fill(Color.white.opacity(0.28)).frame(width: 2).frame(maxHeight: .infinity) }
       }
       VStack(alignment: .leading, spacing: 4) {
         Text(date).font(.system(size: 22, weight: .black, design: .rounded)).foregroundStyle(Color(hex: "#ffb3d9"))
         Text(text).font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
         if let s = sub { Text(s).font(.system(size: 15, weight: .medium)).foregroundStyle(.white.opacity(0.7)) }
-      }.padding(.bottom, 18)
-    }
+      }.padding(.bottom, last ? 0 : 22)
+    }.fixedSize(horizontal: false, vertical: true)
   }
 }
 
