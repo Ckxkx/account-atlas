@@ -1,5 +1,7 @@
 name: Android 12 crash hunt
 on:
+  push:
+    branches: ['debug/a12-crash']
   workflow_dispatch:
     inputs:
       apk_url:
@@ -20,13 +22,15 @@ jobs:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
       - uses: actions/setup-java@v4
-        if: ${{ inputs.apk_url == '' }}
+        if: ${{ inputs.apk_url == 'build' }}
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@v4
-        if: ${{ inputs.apk_url == '' }}
+        if: ${{ inputs.apk_url == 'build' }}
       - name: Get APK
+        env:
+          APK_URL: ${{ inputs.apk_url || 'https://github.com/Ckxkx/account-atlas/releases/download/v2.9/Atlas.apk' }}
         run: |
-          if [ -n "${{ inputs.apk_url }}" ]; then curl -L -o Atlas.apk "${{ inputs.apk_url }}"; else
+          if [ "$APK_URL" != build ]; then curl -L -o Atlas.apk "$APK_URL"; else
             cd android && chmod +x gradlew && ./gradlew --no-daemon assembleRelease && cp app/build/outputs/apk/release/*.apk ../Atlas.apk; fi
           ls -la Atlas.apk
       - name: Enable KVM
