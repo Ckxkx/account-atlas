@@ -9,6 +9,10 @@ struct ShareSheet: View {
   @Environment(\.dismiss) var dismiss
   @Environment(\.colorScheme) var scheme
   @State private var hide = true
+  @State private var showMe = true
+  @AppStorage(Profile.nameKey) var meName = ""
+  @AppStorage(Profile.avatarKey) private var meAvatar = ""
+  @AppStorage(Profile.revKey) private var meRev = 0
   @State private var chosen: Set<String> = []
   @State private var ready = false
   @State private var image: UIImage? = nil
@@ -17,19 +21,20 @@ struct ShareSheet: View {
     (store.index.emails + store.index.phones + store.index.logins).filter { !store.accounts(of: $0.id).isEmpty }
   }
   var picked: [Identity] { withApps.filter { chosen.contains($0.id) } }
-  var renderKey: String { "\(hide)|\(scheme == .dark)|" + picked.map(\.id).joined(separator: ",") }
+  var renderKey: String { "\(hide)|\(showMe)|\(meName)|\(meAvatar)|\(meRev)|\(scheme == .dark)|" + picked.map(\.id).joined(separator: ",") }
 
   var body: some View {
     NavigationStack {
       Form {
         Section {
-          ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark)
+          ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark, showMe: showMe)
             .frame(maxWidth: .infinity)
             .shadow(color: .black.opacity(0.3), radius: 18, y: 8)
         }
         .listRowBackground(Color.clear)
         Section {
           Toggle("隐藏所有账号", isOn: $hide.animation(Motion.smooth))
+          Toggle("显示头像和昵称", isOn: $showMe.animation(Motion.smooth))
         } footer: { Text("打开时卡片上只有身份的种类和数量，不出现任何邮箱、手机号、QQ 号或微信号。") }
         Section {
           ForEach(withApps) { i in
@@ -71,7 +76,7 @@ struct ShareSheet: View {
 
   /// rendered natively (ImageRenderer) at 3x, with the theme the user is looking at
   @MainActor func render() {
-    let card = ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark)
+    let card = ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark, showMe: showMe)
       .environment(store)
       .environment(\.colorScheme, scheme)
     let r = ImageRenderer(content: card)
@@ -88,6 +93,8 @@ struct ShareCard: View {
   let ids: [Identity]
   let hideValues: Bool
   let dark: Bool
+  var showMe = true
+  @AppStorage(Profile.nameKey) var meName = ""
 
   static let rings: [(r: CGFloat, n: Int, size: CGFloat)] = [(58, 6, 30), (100, 11, 30), (142, 16, 28)]
   static let side: CGFloat = 316
@@ -102,21 +109,30 @@ struct ShareCard: View {
     let cats = Dictionary(grouping: accs, by: \.category).map { ($0.key, $0.value.count) }
       .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : (order.firstIndex(of: $0.0) ?? .max) < (order.firstIndex(of: $1.0) ?? .max) }
     let accent = Color(hex: ids.first.map { cardTint($0) } ?? "#5e5ce6")
+    let emails = ids.filter { $0.type == "email" }.count, phones = ids.filter { $0.type == "phone" }.count
+    let logins = ids.filter(\.isLogin).count
     VStack(alignment: .leading, spacing: 0) {
-      HStack(alignment: .firstTextBaseline) {
-        VStack(alignment: .leading, spacing: 2) {
-          Text("我的账号星图").font(.system(size: 13, weight: .semibold)).foregroundStyle(sub)
-          HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text("\(accs.count)").font(.system(size: 44, weight: .heavy, design: .rounded)).foregroundStyle(fg)
-            Text("个网站与 App").font(.system(size: 15, weight: .semibold)).foregroundStyle(fg)
-          }
-        }
-        Spacer(minLength: 0)
-        VStack(alignment: .trailing, spacing: 2) {
-          Text("\(ids.count) 个身份").font(.system(size: 13, weight: .semibold)).foregroundStyle(fg)
+      HStack(spacing: 10) {
+        if showMe { AvatarView(size: 38, still: true) }
+        VStack(alignment: .leading, spacing: 1) {
+          Text(showMe && !meName.isEmpty ? "\(meName) 的账号星图" : "我的账号星图").font(.system(size: 14, weight: .bold)).foregroundStyle(fg).lineLimit(1)
           Text(Date().formatted(.dateTime.year().month().day())).font(.system(size: 11)).foregroundStyle(sub)
         }
+        Spacer(minLength: 0)
       }
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Text("\(accs.count)").font(.system(size: 46, weight: .heavy, design: .rounded)).foregroundStyle(fg)
+        Text("个网站与 App").font(.system(size: 15, weight: .semibold)).foregroundStyle(fg)
+      }.padding(.top, 12)
+      HStack(spacing: 0) {
+        stat(emails, "邮箱", fg: fg, sub: sub)
+        stat(phones, "手机号", fg: fg, sub: sub)
+        if logins > 0 { stat(logins, loginGroupName(store.data).replacingOccurrences(of: " ", with: ""), fg: fg, sub: sub) }
+        stat(ids.count, "身份", fg: fg, sub: sub)
+      }
+      .padding(.vertical, 10)
+      .background(fg.opacity(0.06), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+      .padding(.top, 8)
       orbit(accs, line: line, fg: fg).frame(width: Self.side, height: Self.side).padding(.top, 10)
       if ids.isEmpty {
         Text("选几个身份放进卡片里。").font(.system(size: 14)).foregroundStyle(sub).frame(maxWidth: .infinity).padding(.vertical, 8)
@@ -210,6 +226,13 @@ struct ShareCard: View {
         }.position(sl.1)
       }
     }
+  }
+
+  func stat(_ n: Int, _ l: String, fg: Color, sub: Color) -> some View {
+    VStack(spacing: 1) {
+      Text("\(n)").font(.system(size: 18, weight: .bold, design: .rounded)).foregroundStyle(fg)
+      Text(l).font(.system(size: 10.5, weight: .medium)).foregroundStyle(sub).lineLimit(1)
+    }.frame(maxWidth: .infinity)
   }
 
   func legend(_ i: Identity, fg: Color, sub: Color) -> some View {

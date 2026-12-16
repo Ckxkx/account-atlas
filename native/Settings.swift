@@ -673,6 +673,8 @@ private struct MeOut: View {
 private struct MeHero: View {
   @Environment(Store.self) var store
   let share: () -> Void
+  @AppStorage(Profile.nameKey) var name = ""
+  @State var editing = false
   var body: some View {
     let d = store.realData
     let ids = d.identities.filter { !$0.isDemo }
@@ -683,8 +685,24 @@ private struct MeHero: View {
     let tint = Color(hex: fan.first.map { cardTint($0) } ?? "#5e5ce6")
     VStack(alignment: .leading, spacing: 0) {
       HStack(alignment: .top) {
+        Button { editing = true } label: {
+          HStack(spacing: 11) {
+            AvatarView(size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(name.isEmpty ? "给自己起个名字" : name).font(.system(size: 17, weight: .bold)).foregroundStyle(.white.opacity(name.isEmpty ? 0.75 : 1)).lineLimit(1)
+              HStack(spacing: 3) {
+                Text(name.isEmpty ? "点这里换头像" : "我的星图")
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+              }.font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+            }
+          }.contentShape(Rectangle())
+        }.buttonStyle(PressStyle(scale: 0.96))
+        Spacer(minLength: 8)
+        MeFan(cards: fan).padding(.top, 2).padding(.trailing, 6)
+      }
+      Spacer(minLength: 14)
+      HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
-          Text("我的星图").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.65))
           if accs.isEmpty {
             Text("还没有星星").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(.white)
           } else {
@@ -696,10 +714,9 @@ private struct MeHero: View {
               .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))
           }
         }
-        Spacer(minLength: 8)
-        MeFan(cards: fan).padding(.top, 4).padding(.trailing, 6)
+        Spacer(minLength: 0)
       }
-      Spacer(minLength: 18)
+      Spacer(minLength: 16)
       HStack(alignment: .bottom, spacing: 0) {
         let logins = ids.filter(\.isLogin)
         num("\(ids.filter { $0.type == "email" }.count)", "邮箱")
@@ -717,7 +734,7 @@ private struct MeHero: View {
       }
     }
     .padding(18)
-    .frame(maxWidth: .infinity, minHeight: 190, alignment: .topLeading)
+    .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
     .background {
       ZStack {
         LinearGradient(colors: [Color(hex: "#0b0b1a"), Color(hex: "#15122e")], startPoint: .top, endPoint: .bottom)
@@ -728,6 +745,7 @@ private struct MeHero: View {
     .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
     .environment(\.colorScheme, .dark)
+    .sheet(isPresented: $editing) { ProfileEditor().presentationDetents([.large]) }
   }
   var bar: some View { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 26).padding(.horizontal, 14) }
   func num(_ n: String, _ l: String) -> some View {
