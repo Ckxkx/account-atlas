@@ -90,8 +90,14 @@ struct SettingsSheet: View {
   }
   @ViewBuilder private var midSections: some View {
     Section {
+      Button {
+        // the report is full screen over the app: close this sheet first, then open it
+        let y = YearReport.defaultYear()
+        store.route = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { store.yearReport = y }
+      } label: { Label("\(String(YearReport.defaultYear())) 星图年报", systemImage: "sparkles") }
       Button { store.route = .share } label: { Label("分享我的星图", systemImage: "square.and.arrow.up.on.square") }
-    } footer: { Text("生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。") }
+    } footer: { Text("生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。年报只读这台设备上的数据，不上传。") }
     Section {
       // 2.6: exporting always asks for Face ID / passcode first, then offers a password for the file
       Button { Task { if await lock.require("导出备份") { exportForm = true } } } label: { Label("导出备份", systemImage: "square.and.arrow.up") }

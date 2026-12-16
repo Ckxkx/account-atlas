@@ -114,6 +114,17 @@ struct RootView: View {
     .modifier(TabBarGlass())
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
     .sheet(item: Binding(get: { store.route }, set: { r in store.route = r })) { r in sheet(r) }
+    .fullScreenCover(isPresented: yearShown) { yearCover }
+  }
+
+  // 星图年报 (YearReport.swift)
+  private var yearShown: Binding<Bool> {
+    Binding(get: { store.yearReport != nil && store.route == nil }, set: { if !$0 { store.yearReport = nil } })
+  }
+  @ViewBuilder private var yearCover: some View {
+    if let y = store.yearReport {
+      YearReportView(year: y) { store.yearReport = nil }.environment(store)
+    }
   }
 
   private var layered: some View {
@@ -156,7 +167,7 @@ struct RootView: View {
       }
       if !store.firstRun && !store.recovered {
         // 2.6: the one-time 应用锁 suggestion takes the place of the weekly 小提示 the time it shows
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if !AppLock.shared.blocking && !AppLock.shared.maybeTip(store) { store.nudge() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if !AppLock.shared.blocking && !AppLock.shared.maybeTip(store) && !YearReportInvite.maybe(store) { store.nudge() } }
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Task { await AppLock.shared.autoUnlock() } }
       Task { try? await Task.sleep(for: .seconds(4)); await store.backfillIcons() }

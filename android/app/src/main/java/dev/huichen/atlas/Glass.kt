@@ -50,8 +50,11 @@ import androidx.compose.ui.window.DialogWindowProvider
 //
 //  - Android 13+ (API 33): the content behind is blurred, saturated, then run through an AGSL lens shader
 //    that bends it inward near the edge (with a little colour split) and lights the rim, like iOS 26.
-//  - Android 12 (API 31-32): the same blur + saturation, no lens.
-//  - Older: the surfaces keep their previous translucent / solid look.
+//  - Android 12 / 12L (API 31-32) and older: the surfaces keep their previous translucent / solid look.
+//    2.9.1: Android 12 used to get the blur without the lens, but RenderNode backdrops with a RenderEffect
+//    crash HWUI on real Android 12 phones (users reported 闪退; the emulator's software GPU doesn't show it,
+//    and RenderNode only got the fixes this relies on in later releases), so no GraphicsLayer backdrop is
+//    made there at all, exactly like Android 11 since 2.5.
 //
 // How the backdrop works: the content behind (pages, or the whole shell for sheets) is recorded into a
 // GraphicsLayer that is drawn as usual; the glass draws that same layer again, mapped into its own
@@ -59,8 +62,8 @@ import androidx.compose.ui.window.DialogWindowProvider
 // behind the glass updates it without recomposition, and the blurred result is cached by the renderer.
 
 object Glass {
-  /** Real backdrop blur (RenderEffect). */
-  val blur: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+  /** Real backdrop blur (RenderEffect). Android 13+ only (see above: Android 12 crashed). */
+  val blur: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
   /** AGSL lens edge (RuntimeShader). */
   val lens: Boolean get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !lensBroken
   @Volatile internal var lensBroken = false
@@ -171,7 +174,7 @@ private fun corners(shape: Shape, size: Size, ld: LayoutDirection, d: Density): 
   return if (ld == LayoutDirection.Ltr) floatArrayOf(ts, te, be, bs) else floatArrayOf(te, ts, bs, be)
 }
 
-@RequiresApi(31)
+@RequiresApi(33)
 private fun glassEffect(style: GlassStyle, shape: Shape, size: Size, ld: LayoutDirection, d: Density): androidx.compose.ui.graphics.RenderEffect {
   val r = with(d) { style.blur.toPx() }.coerceAtLeast(1f)
   var e = android.graphics.RenderEffect.createBlurEffect(r, r, Shader.TileMode.CLAMP)
@@ -253,7 +256,7 @@ half4 main(float2 c) {
 """
 
 /**
- * Material AlertDialog with a glass panel: on Android 12+ the screen behind the dialog window is
+ * Material AlertDialog with a glass panel: on Android 13+ the screen behind the dialog window is
  * blurred (cross-window blur, when the device / battery saver allows it) and the panel turns
  * translucent with a lit rim; otherwise it is the usual solid dialog.
  */
@@ -290,22 +293,26 @@ fun GlassAlertDialog(
 
 @Composable
 private fun DialogBlurBehind(dark: Boolean, onBlur: (Boolean) -> Unit) {
-  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+  // 2.9.1: Android 13+ only, like the rest of the glass (Android 12 keeps the solid dialog)
+  if (!Glass.blur) return
   val view = LocalView.current
   val radius = with(LocalDensity.current) { 26.dp.roundToPx() }
   DisposableEffect(view, dark) {
     val w = (view.parent as? DialogWindowProvider)?.window
     if (w == null) onDispose { } else {
       val dim0 = w.attributes.dimAmount
-      w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
-      w.attributes = w.attributes.also { it.blurBehindRadius = radius }
       val l = java.util.function.Consumer<Boolean> { on ->
         // with the blur on, less dimming is needed to lift the panel; without it keep the usual dim
         w.setDimAmount(if (on) (if (dark) 0.4f else 0.22f) else dim0)
         onBlur(on)
       }
-      w.windowManager.addCrossWindowBlurEnabledListener(view.context.mainExecutor, l)
-      onDispose { w.windowManager.removeCrossWindowBlurEnabledListener(l) }
+      // a ROM that refuses the blur-behind flag just keeps the solid dialog
+      val ok = runCatching {
+        w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+        w.attributes = w.attributes.also { it.blurBehindRadius = radius }
+        w.windowManager.addCrossWindowBlurEnabledListener(view.context.mainExecutor, l)
+      }.isSuccess
+      onDispose { if (ok) runCatching { w.windowManager.removeCrossWindowBlurEnabledListener(l) } }
     }
   }
 }

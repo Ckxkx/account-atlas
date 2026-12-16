@@ -59,6 +59,7 @@ import androidx.compose.material.icons.outlined.School
 import androidx.compose.material.icons.outlined.PersonOff
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Upload
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Timer
@@ -229,7 +230,10 @@ fun SettingsMain(go: (String) -> Unit) {
           }
         }
       }
-      FormGroup(footer = "生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。") {
+      FormGroup(footer = "生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。年报只读这台设备上的数据，不上传。") {
+        val ry = YearReports.defaultYear(java.time.LocalDate.now())
+        SettingRow(Icons.Outlined.AutoAwesome, "$ry 星图年报", chevron = true) { YearReportUI.open = ry }
+        Divider()
         SettingRow(Icons.Outlined.Share, "分享我的星图", chevron = true) { Store.push(Route.Share) }
       }
       FormGroup(footer = "备份是 JSON 文件，和网页版、iOS 版通用。" + when {

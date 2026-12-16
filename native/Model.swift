@@ -655,6 +655,8 @@ final class Store {
   var theme: String = UserDefaults.standard.string(forKey: "atlas.theme") ?? "dark" { didSet { UserDefaults.standard.set(theme, forKey: "atlas.theme") } }
   var activeID: String? = nil
   var route: Route? = nil
+  /// 星图年报 (YearReport.swift): the year shown full screen, nil = closed
+  var yearReport: Int? = nil
   var toast: Toast? = nil {
     // the 撤销 for a deleted entry is gone once its toast is (timed out, swiped away, tapped or replaced)
     didSet { if !pwPending.isEmpty && oldValue?.id != toast?.id && toast?.id != pwPendingToast { flushPw() } }

@@ -2085,6 +2085,7 @@
       if (d.act === 'demo') askDemo();
       if (d.act === 'tour') Tour.start(false);
       if (d.act === 'share') shareSheet();
+      if (d.act === 'year') openYearReport();
       if (d.act === 'restore') { const r = readRestore(); if (r) confirmSheet(RESTORE_TITLE[r.why] || '恢复数据', '会把数据换回那时的样子。现在的数据也会先存一份，可以再换回来。', '恢复', restoreData, false); }
       if (d.act === 'demoClear') clearDemo();
       if (d.act === 'wipe') confirmSheet('清空全部数据？', Sync.on ? '所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空。建议先导出备份。' : '所有邮箱、手机号和网站记录都会从这台设备上删除。建议先导出备份。', '清空全部数据', () => { saveRestorePoint('wipe'); snap(); state.identities = []; state.accounts = []; save(); render(); undoToast('已清空，可在「更多」里恢复'); });
@@ -2751,6 +2752,189 @@
     }, 0);
   }
 
+  // ---------- 星图年报 (docs/year-report.md): mirrors YearReportModel.kt / YearReport.swift ----------
+  const YR_KW = { '社交': ['社交恒星', '朋友在哪，你的账号就亮在哪'], '购物': ['剁手星云', '购物车是你的第二故乡'], '支付金融': ['理财星座', '每一笔都记得清清楚楚'],
+    '开发': ['代码行星', 'commit 之外，账号也井井有条'], 'AI': ['AI 探路者', '新模型一出，你总是第一批'], '娱乐': ['追剧星球', '片单比账号还长'],
+    '游戏': ['游戏宇宙', '每个区服都有你的名字'], '出行': ['漫游彗星', '车票机票酒店，一路都在'], '生活': ['生活家', '吃喝玩乐，一个不落'],
+    '工具': ['效率卫星', '好用的工具，你都收着'], '加密': ['链上旅人', '钱包和交易所都有你的足迹'] };
+  const yrDefaultYear = (d = new Date()) => d.getMonth() === 0 ? d.getFullYear() - 1 : d.getFullYear();
+  const yrDay = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+  const yrKey = d => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  function yrKeyword(cats, added) {
+    const many = ['多面星图', '哪一类都有一点，哪一类都不偏'];
+    if (!added) return ['安静的一年', '星图没怎么变，也是一种从容'];
+    const top = cats[0]; if (!top) return many;
+    if (cats.length >= 3 && top[1] === cats[1][1]) return many;
+    if (top[0] === '其他') return many;
+    return YR_KW[top[0]] || [`${top[0]}星人`, `这一年，「${top[0]}」最常出现在你的星图里`];
+  }
+  function yearReport(d, year, today = new Date()) {
+    const accs = d.accounts.filter(a => !isDemo(a)), ids = d.identities.filter(i => !isDemo(i));
+    const inYear = accs.filter(a => new Date(a.createdAt || 0).getFullYear() === year).sort((a, b) => a.createdAt - b.createdAt);
+    const end = today.getFullYear() > year ? new Date(year, 11, 31) : yrDay(today);
+    const firstEver = accs.reduce((m, a) => !m || a.createdAt < m.createdAt ? a : m, null);
+    const together = firstEver ? Math.max(0, Math.round((end - yrDay(firstEver.createdAt)) / DAY)) : 0;
+    const known = new Set(ids.map(i => i.id));
+    const ranked = ids.map((i, k) => ({ id: i.id, k, yearCount: inYear.filter(a => a.identityIds.includes(i.id)).length, total: accs.filter(a => a.identityIds.includes(i.id)).length }))
+      .filter(x => x.total > 0).sort((a, b) => b.yearCount - a.yearCount || b.total - a.total || a.k - b.k);
+    const used = new Set(inYear.flatMap(a => a.identityIds).filter(x => known.has(x))).size;
+    const months = Array(12).fill(0); inYear.forEach(a => months[new Date(a.createdAt).getMonth()]++);
+    const mx = Math.max(...months), busiestMonth = mx > 0 ? months.indexOf(mx) + 1 : null;
+    const byDay = new Map(); inYear.forEach(a => { const k = yrKey(yrDay(a.createdAt)); if (!byDay.has(k)) byDay.set(k, { date: yrDay(a.createdAt), list: [] }); byDay.get(k).list.push(a); });
+    const days = [...byDay.values()].sort((a, b) => a.date - b.date);
+    const bd = [...days].sort((a, b) => b.list.length - a.list.length || a.date - b.date)[0];
+    let streak = 0, run = 0, prev = null;
+    for (const x of days) { run = prev && yrKey(new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 1)) === yrKey(x.date) ? run + 1 : 1; streak = Math.max(streak, run); prev = x.date; }
+    const lateKey = a => { const t = new Date(a.createdAt); return ((t.getHours() + 2) % 24) * 60 + t.getMinutes(); };
+    const late = inYear.filter(a => { const h = new Date(a.createdAt).getHours(); return h >= 22 || h < 5; }).reduce((m, a) => !m || lateKey(a) > lateKey(m) ? a : m, null);
+    const order = catList(d);
+    const cats = Object.entries(inYear.reduce((m, a) => (m[a.category] = (m[a.category] || 0) + 1, m), {}))
+      .sort((a, b) => b[1] - a[1] || (order.indexOf(a[0]) + 1 || 1e9) - (order.indexOf(b[0]) + 1 || 1e9));
+    const [keyword, keywordLine] = yrKeyword(cats, inYear.length);
+    const heavyC = ranked.reduce((m, x) => !m || x.total > m.total ? x : m, null), heavy = heavyC && heavyC.total >= 8 ? heavyC : null;
+    return { year, added: inYear.length, total: accs.length, identitiesUsed: used, firstEver, daysTogether: together, firstOfYear: inYear[0] || null,
+      lastOfYear: inYear[inYear.length - 1] || null, topIdentities: ranked.slice(0, 5), months, busiestMonth,
+      busiestDay: bd ? { date: bd.date, count: bd.list.length, names: bd.list.slice(0, 3).map(a => a.name) } : null, streak, lateNight: late, cats, keyword, keywordLine, heavy, inYear };
+  }
+  const yrYmd = t => { const d = new Date(t); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
+  const yrMd = t => { const d = new Date(t); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
+  const yrHm = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  function yrPages(r) {
+    const P = [], K = s => `<div class="yr-k">${esc(s)}</div>`, H = s => `<h2 class="yr-h">${esc(s).replace(/\n/g, '<br>')}</h2>`, B = s => `<p class="yr-b">${esc(s)}</p>`;
+    const big = (n, u) => `<div class="yr-big"><span class="yr-st" data-t="${esc(n)}">${esc(n)}</span><b>${esc(u)}</b></div>`;
+    const mini = i => idIcon(i);
+    P.push(['#07071c', '#2d1260', `<div class="yr-sp"></div><div class="yr-cover">回顾我的</div><div class="yr-st yr-rot" data-t="${r.year}">${r.year}</div><div class="yr-cover">账号星图</div>${B('这一年你在哪些地方留下了账号，用了哪些身份，都在这几页里。只用这个浏览器里的数据，不上传。')}<div class="yr-sp2"></div>`]);
+    if (!r.total) { P.push(['#0b1a3a', '#1f1b78', `<div class="yr-sp"></div>${H('星图还空着')}${B('添加第一个邮箱或手机号，再记下它注册过的 App，明年这里就有你的故事了。')}<div class="yr-sp2"></div>`]); return P; }
+    P.push(['#0a3cff', '#3b1fb8', K('这一年') + H('你在星图里\n新点亮了') + big(r.added, '个网站与 App') +
+      B(r.added ? `它们挂在 ${r.identitiesUsed} 个身份下面。到现在，你的星图一共有 ${r.total} 颗星。` : `今年没有新账号，星图稳稳当当。现在一共记着 ${r.total} 个。`)]);
+    if (r.firstEver) {
+      const it = [[yrYmd(r.firstEver.createdAt), `你记下了第一个账号「${r.firstEver.name}」`, `至今已经 ${r.daysTogether} 天`]];
+      if (r.firstOfYear && r.firstOfYear.id !== r.firstEver.id) it.push([yrYmd(r.firstOfYear.createdAt), `${r.year} 年的第一颗星：「${r.firstOfYear.name}」`]);
+      if (r.lastOfYear && r.lastOfYear.id !== r.firstOfYear?.id && r.lastOfYear.id !== r.firstEver.id) it.push([yrYmd(r.lastOfYear.createdAt), `最近一次，你添加了「${r.lastOfYear.name}」`]);
+      P.push(['#1a1060', '#b0306a', H('你和星图的\n时间线') + `<div class="yr-tl">${it.map(([d, t, s]) => `<div class="yr-ti"><i></i><div><b>${esc(d)}</b><span>${esc(t)}</span>${s ? `<small>${esc(s)}</small>` : ''}</div></div>`).join('')}</div>`]);
+    }
+    const tops = r.topIdentities.map(x => [x, idById(x.id)]).filter(x => x[1]);
+    if (tops.length) {
+      const [x, i] = tops[0];
+      P.push(['#1c0a2e', '#a8401c', K('年度主力身份') + H(r.added ? '这一年\n最常出场的是它' : '撑起星图的\n是它') +
+        `<div class="yr-top">${mini(i)}<div><div><em>#1</em><u>${esc(typeName(i))}</u></div><b>${esc(ttl(i))}</b><small>${x.yearCount ? `今年 +${x.yearCount} · 一共 ${x.total} 个 App` : `一共 ${x.total} 个 App`}</small></div></div>` +
+        tops.slice(1).map(([y, j], k) => `<div class="yr-rk"><em>#${k + 2}</em>${mini(j)}<span>${esc(ttl(j))}</span><b>${y.yearCount ? '+' + y.yearCount : y.total}</b></div>`).join('')]);
+    }
+    if (r.added) {
+      const mx = Math.max(1, ...r.months), d = r.busiestDay;
+      P.push(['#002b3d', '#008f88', K('最忙的时候') + H(`${r.busiestMonth} 月\n你最勤快`) +
+        `<div class="yr-bars">${r.months.map((v, k) => `<div class="${k + 1 === r.busiestMonth ? 'hi' : ''}">${v && k + 1 === r.busiestMonth ? `<small>${v}</small>` : ''}<i style="--h:${6 + 130 * v / mx}px;--d:${k * 40}ms;opacity:${v ? 1 : .4}"></i><span>${k + 1}</span></div>`).join('')}</div>` +
+        (d && d.count >= 2 ? B(`${yrMd(d.date)}那天，你一口气加了 ${d.count} 个：${d.names.join('、')}${d.count > d.names.length ? ' 等' : ''}`) : '')]);
+    }
+    if (r.streak >= 2 || r.lateNight) {
+      let h = K('一些小事');
+      if (r.lateNight) h += H(`最晚的一次\n是 ${yrHm(r.lateNight.createdAt)}`) + B(`${yrMd(r.lateNight.createdAt)}深夜，你还在记「${r.lateNight.name}」。早点睡呀。`) + '<div style="height:34px"></div>';
+      if (r.streak >= 2) h += big(r.streak, '天连续添加') + B('这是你今年最长的一段连续记录。');
+      P.push(['#05051a', '#232070', h]);
+    }
+    if (r.added) P.push(['#ff7a00', '#e0245e', K('年度关键词') + `<div class="yr-kw">${esc(r.keyword)}</div>` + B(r.keywordLine) +
+      `<div class="yr-cats">${r.cats.slice(0, 5).map(([n, c]) => { const f = c / r.added; return `<div><p><span>${esc(n)}</span><small>${c} 个 · ${Math.floor(f * 100)}%</small></p><i><b style="width:${Math.max(3, f * 100)}%"></b></i></div>`; }).join('')}</div>`]);
+    const hv = r.heavy && idById(r.heavy.id);
+    if (hv) P.push(['#062a20', '#138a4a', K('星图体检') + H(`${r.heavy.total} 个 App\n都靠这一个${typeName(hv)}`) +
+      B(`「${ttl(hv)}」是你的顶梁柱。记得给它开两步验证，换手机号或者忘记密码时，这一串都会受影响。`)]);
+    P.push(['#0c0c14', '#2a1a4a', K(`我的 ${r.year}`) + `<div class="yr-sum"><img id="yrImg" alt="星图年报"></div>`, true]);
+    return P;
+  }
+  async function drawYearCard(r) {
+    const W = 320, S = 3, top = r.topIdentities.map(x => idById(x.id)).find(Boolean);
+    const recent = [...r.inYear].sort((a, b) => b.createdAt - a.createdAt).slice(0, 7);
+    const lines = [top && `主力身份 · ${typeName(top)} ${ttl(top)}`, r.busiestMonth && `最勤快的月份 · ${r.busiestMonth} 月`, r.cats[0] && `最常记的分类 · ${r.cats[0][0]}`].filter(Boolean);
+    const H = 22 + 30 + 18 + 16 + 42 + 16 + 64 + 14 + lines.length * 20 + (recent.length ? 14 + 32 : 0) + 16 + 14 + 22;
+    const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+    const g = c.getContext('2d'); g.scale(S, S);
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#2a1260'); bg.addColorStop(.55, '#c0306a'); bg.addColorStop(1, '#ff8a00');
+    rr(g, 0, 0, W, H, 28); g.fillStyle = bg; g.fill(); g.save(); rr(g, 0, 0, W, H, 28); g.clip();
+    let s = r.year; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+    for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(255,255,255,${.25 + rnd() * .5})`; g.beginPath(); g.arc(rnd() * W, rnd() * H * .6, .6 + rnd() * 1.6, 0, 7); g.fill(); }
+    const logo = await loadImg('icon.png?v=5');
+    let y = 22;
+    if (logo) { g.save(); rr(g, 22, y, 30, 30, 8); g.clip(); g.drawImage(logo, 22, y, 30, 30); g.restore(); }
+    g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.font = `700 16px ${FONT}`; g.fillText('星图年报', 60, y + 21);
+    g.fillStyle = '#ffd60a'; g.font = `900 16px ${FONT}`; const yt = String(r.year); g.fillText(yt, W - 22 - g.measureText(yt).width, y + 21);
+    y += 30 + 18; g.fillStyle = 'rgba(255,255,255,.75)'; g.font = `600 12px ${FONT}`; g.fillText('年度关键词', 22, y + 12);
+    y += 16; g.fillStyle = '#fff'; g.font = `900 34px ${FONT}`; g.fillText(fitText(g, r.keyword, W - 44), 22, y + 34);
+    y += 42 + 16;
+    [[r.added, '今年新增'], [r.total, '星图总数'], [r.daysTogether, '相伴天数']].forEach(([n, l], k) => {
+      const w = (W - 44 - 16) / 3, x = 22 + k * (w + 8);
+      rr(g, x, y, w, 64, 14); g.fillStyle = 'rgba(0,0,0,.22)'; g.fill();
+      g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = `900 22px ${FONT}`; g.fillText(String(n), x + w / 2, y + 34);
+      g.fillStyle = 'rgba(255,255,255,.75)'; g.font = `500 11px ${FONT}`; g.fillText(l, x + w / 2, y + 52); g.textAlign = 'left';
+    });
+    y += 64 + 14;
+    for (const t of lines) { g.fillStyle = '#fff'; g.font = `600 13px ${FONT}`; g.fillText(fitText(g, t, W - 44), 22, y + 14); y += 20; }
+    if (recent.length) {
+      y += 14;
+      for (const [j, a] of recent.entries()) {
+        const x = 22 + j * 38; g.save(); rr(g, x, y, 32, 32, 7.5); g.clip();
+        const im = await loadImg(customIcon(a) || localIcon(a));
+        if (im) g.drawImage(im, x, y, 32, 32);
+        else { g.fillStyle = brand(a); g.fillRect(x, y, 32, 32); g.fillStyle = '#fff'; g.font = `600 14px ${FONT}`; g.textAlign = 'center'; g.fillText([...(a.name || '?').trim()][0]?.toUpperCase() || '?', x + 16, y + 21); g.textAlign = 'left'; }
+        g.restore();
+      }
+      y += 32;
+    }
+    y += 16; g.fillStyle = 'rgba(255,255,255,.7)'; g.font = `500 11px ${FONT}`; g.fillText('账号星图 · huichen.dev/account-atlas', 22, y + 11);
+    g.restore();
+    return c;
+  }
+  function openYearReport(year = yrDefaultYear()) {
+    $('#menu')?.classList.remove('open');
+    const r = yearReport(state, year), pages = yrPages(r);
+    let at = 0, canvas = null;
+    document.getElementById('yr')?.remove();
+    const el = document.createElement('div'); el.id = 'yr'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', `${year} 星图年报`);
+    document.body.appendChild(el);
+    const stars = seed => { let s = seed; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+      return Array.from({ length: 60 }, () => `<i style="left:${rnd() * 100}%;top:${rnd() * 100}%;--s:${.5 + rnd() * 1.6}px;--d:${-rnd() * 6}s"></i>`).join(''); };
+    const show = () => {
+      const [a, b, html, last] = pages[at];
+      el.innerHTML = `<div class="yr-bg" style="--a:${a};--b:${b}"><div class="yr-stars">${stars(at * 31 + year)}</div></div>
+        <div class="yr-top-bar"><div class="yr-prog">${pages.map((_, k) => `<i class="${k <= at ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="yr-head"><img src="icon.png?v=5" alt=""><b>星图年报</b><em>${year}</em><button class="yr-x" aria-label="关闭">✕</button></div></div>
+        <div class="yr-page">${html}</div>
+        <div class="yr-foot"><span>${at + 1} / ${pages.length}</span>${last ? '<button class="yr-go yr-share">分享年报</button>' : `<button class="yr-go">${at ? '下一页' : '开始'} →</button>`}</div>`;
+      $$('.yr-page > *', el).forEach((n, k) => n.style.setProperty('--i', k));
+      if (last) drawYearCard(r).then(c => { canvas = c; const im = $('#yrImg', el); if (im) im.src = c.toDataURL('image/png'); });
+    };
+    const go = d => { const n = Math.max(0, Math.min(pages.length - 1, at + d)); if (n !== at) { at = n; show(); } };
+    const close = () => { el.remove(); document.removeEventListener('keydown', key); };
+    const key = e => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight' || e.key === ' ') go(1); if (e.key === 'ArrowLeft') go(-1); };
+    document.addEventListener('keydown', key);
+    let sx = null;
+    el.addEventListener('pointerdown', e => { sx = e.clientX; });
+    el.addEventListener('click', e => {
+      if (e.target.closest('.yr-x')) return close();
+      if (e.target.closest('.yr-share')) {
+        if (!canvas) return;
+        return canvas.toBlob(async blob => {
+          if (!blob) return toast('图片没生成成功');
+          const name = `星图年报-${year}.png`, file = new File([blob], name, { type: 'image/png' });
+          try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `星图年报 ${year}` }); return; } } catch (err) { if (err?.name === 'AbortError') return; }
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500); toast('图片已保存');
+        }, 'image/png');
+      }
+      if (e.target.closest('.yr-go')) return go(1);
+      if (sx !== null && Math.abs(e.clientX - sx) > 60) return go(e.clientX < sx ? 1 : -1);
+      go(e.clientX > innerWidth * .33 ? 1 : -1);
+    });
+    show();
+  }
+  // Dec / Jan, once per report year, with ≥ 3 real accounts: a toast offering the report (instead of the weekly 小提示)
+  function yearInvite() {
+    const now = new Date(), m = now.getMonth();
+    if ((m !== 11 && m !== 0) || tourOn()) return false;
+    const y = yrDefaultYear(now), k = 'atlas.year.invited.' + y;
+    if (localStorage.getItem(k) || state.accounts.filter(a => !isDemo(a)).length < 3) return false;
+    localStorage.setItem(k, '1');
+    toast(`你的 ${y} 星图年报生成好了`, { label: '去看看', fn: () => openYearReport(y) });
+    return true;
+  }
+
   // ---------- boot ----------
   if (state) remember();
   if (!state) {
@@ -2797,7 +2981,8 @@
     localStorage.setItem('atlas.nudgeAt', String(now));
     toast('好久没来记录新账号啦，要不要来看看呢～');   // plain text only: no address, number or name on screen
   }
-  setTimeout(nudge, 2500);
+  setTimeout(() => { if (!yearInvite()) nudge(); }, 2500);
+  { const m = $('#yrMenu'); if (m) m.textContent = `${yrDefaultYear()} 星图年报`; }
 
   paintTheme(); render(); Sync.init(); Sync.listeners.forEach(f => f());
   const first = cur();

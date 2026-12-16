@@ -124,7 +124,7 @@ open class MainActivity : FragmentActivity() {
     Store.onSaved = { Sync.schedule() }
     Store.backfillIcons()
     // 2.6: the one-time 应用锁 suggestion takes the place of the weekly 小提示 the time it shows
-    Store.scope.launch { kotlinx.coroutines.delay(2500); if (AppLock.blocking || !AppLock.maybeTip(applicationContext)) Store.nudge() }
+    Store.scope.launch { kotlinx.coroutines.delay(2500); if (AppLock.blocking || !AppLock.maybeTip(applicationContext)) { if (!YearReportUI.maybeInvite(applicationContext)) Store.nudge() } }
     if (Store.recovered) Store.scope.launch { kotlinx.coroutines.delay(1000); Store.show("数据文件读取出错，已恢复到上次能打开的版本") }
     // launch extras used by the CI emulator screenshots
     intent?.getStringExtra("atlasTheme")?.let { Store.putTheme(it) }
@@ -223,6 +223,8 @@ fun AtlasRoot(startTab: Int) {
         // 检查更新: waits while the lock screen / 操作演示 is up
         UpdateDialog()
         if (!AppLock.blocking && !Splash.on) CrashLogDialog()
+        // 星图年报: full screen over the app (the lock screen still goes over it)
+        YearReportOverlay()
         // 2.6 应用锁: the lock screen / app-switcher cover goes over everything (sheets and toasts included)
         LockOverlay()
         // 启动画面: the logo, then it fades into the first screen (≈ 0.6 s, a tap skips the hold); dialogs above wait for it
@@ -252,8 +254,8 @@ fun Shell(startTab: Int) {
   val backScale by animateFloatAsState(if (sheetUp) 0.94f else 1f, calm(), label = "back")
   LaunchedEffect(Unit) { Tour.requestTab = { t -> if (t != tab) tab = t } }
   BackHandler(enabled = sheetUp) { Store.pop() }
-  // Liquid Glass (Android 12+): the pages are what the tab bar sees through, the whole shell is what sheets see through
-  // Before Android 12 no GraphicsLayer is made at all, so the sheets draw exactly as in 2.4 (an Android 11
+  // Liquid Glass (Android 13+; 2.9.1: Android 12 crashed with the backdrop layers): the pages are what the tab bar sees through, the whole shell is what sheets see through
+  // Before Android 13 no GraphicsLayer is made at all, so the sheets draw exactly as in 2.4 (an Android 11
   // device crashed opening a sheet in 2.5; the backdrop layers are the only new thing on that path).
   val glass = Glass.blur
   val pageBackdrop = if (glass) rememberBackdrop() else null
@@ -326,7 +328,7 @@ fun TabBar(tab: Int, backdrop: Backdrop?, modifier: Modifier, onTab: (Int) -> Un
     }
   }
   if (backdrop == null) {
-    // before Android 12: the translucent full-width bar as before
+    // before Android 13: the translucent full-width bar as before
     Box(modifier.fillMaxWidth().background(if (pal.dark) Color(0xE6121212) else Color(0xE6F9F9F9))) {
       Box(Modifier.fillMaxWidth().height(0.5.dp).background(pal.stroke))
       Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).height(56.dp)) {
@@ -335,7 +337,7 @@ fun TabBar(tab: Int, backdrop: Backdrop?, modifier: Modifier, onTab: (Int) -> Un
     }
     return
   }
-  // Android 12+: a floating Liquid Glass capsule over the page, with a soft pill under the current tab
+  // Android 13+: a floating Liquid Glass capsule over the page, with a soft pill under the current tab
   val dark = pal.dark
   val capsule = RoundedCornerShape(50)
   val at by animateFloatAsState(tab.toFloat(), calm(), label = "tabPill")
@@ -419,7 +421,7 @@ fun SheetFrame(leaving: Boolean, covered: Boolean, own: Backdrop?, below: List<B
         .then(if (glass) Modifier else Modifier.background(if (pal.dark) hex("#0b0b0d") else hex("#f2f2f7")))
         .clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}
       ) {
-        // Android 12+: the sheet is glass over what is below it (dimmed by its own scrim, as on screen)
+        // Android 13+: the sheet is glass over what is below it (dimmed by its own scrim, as on screen)
         if (glass) GlassBackdrop(below, SheetShape, sheetGlass(dark), Modifier.matchParentSize(),
           over = { drawRect(Color.Black.copy(alpha = 0.4f * (1 - y.value))) }, track = { y.value; coverScale },
           solid = { 1f - glassIn })
