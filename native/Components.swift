@@ -651,6 +651,8 @@ enum Motion {
   static let press = Animation.interactiveSpring(response: 0.26, dampingFraction: 0.86, blendDuration: 0.12)
   static let snappy = Animation.spring(duration: 0.32, bounce: 0)
   static let smooth = Animation.spring(duration: 0.45, bounce: 0)
+  /// the relationship map: focus / zoom moves, slower than smooth so a whole column rearranging stays easy on the eye
+  static let mapMove = Animation.spring(duration: 0.62, bounce: 0)
   static let gentle = Animation.spring(duration: 0.6, bounce: 0)
   static let tab = Animation.spring(duration: 0.4, bounce: 0)
   /// 卡包 ⇄ 全部 App: the incoming page's slide + fade
