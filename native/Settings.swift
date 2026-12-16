@@ -685,20 +685,30 @@ private struct MeHero: View {
       HStack(alignment: .top) {
         VStack(alignment: .leading, spacing: 4) {
           Text("我的星图").font(.system(size: 13, weight: .semibold)).foregroundStyle(.white.opacity(0.65))
-          Text(accs.isEmpty ? "还没有星星" : "\(accs.count) 颗星")
-            .font(.system(size: 34, weight: .heavy, design: .rounded)).foregroundStyle(.white)
-            .contentTransition(.numericText())
+          if accs.isEmpty {
+            Text("还没有星星").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+          } else {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+              Text("\(accs.count)").font(.system(size: 36, weight: .heavy, design: .rounded)).foregroundStyle(.white).contentTransition(.numericText())
+              Text("个 App").font(.system(size: 15, weight: .bold)).foregroundStyle(.white.opacity(0.9))
+            }
+            Text("绑定在 \(Set(accs.flatMap(\.identityIds)).intersection(ids.map(\.id)).count) 个身份上 · 相伴 \(days) 天")
+              .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+          }
         }
         Spacer(minLength: 8)
         MeFan(cards: fan).padding(.top, 4).padding(.trailing, 6)
       }
       Spacer(minLength: 18)
       HStack(alignment: .bottom, spacing: 0) {
-        num("\(ids.count)", "身份")
+        let logins = ids.filter(\.isLogin)
+        num("\(ids.filter { $0.type == "email" }.count)", "邮箱")
         bar
-        num("\(Set(accs.map(\.category)).count)", "分类")
-        bar
-        num(days > 0 ? "\(days)" : "–", "相伴天数")
+        num("\(ids.filter { $0.type == "phone" }.count)", "手机号")
+        if !logins.isEmpty {
+          bar
+          num("\(logins.count)", loginGroupName(d).replacingOccurrences(of: " ", with: ""))
+        }
         Spacer(minLength: 8)
         Button(action: share) {
           Label("分享", systemImage: "square.and.arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.black)
