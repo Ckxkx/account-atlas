@@ -197,7 +197,7 @@ struct YearReportView: View {
     let to = max(0, min(n - 1, at + d))
     guard to != at else { return }
     dir = to > at ? 1 : -1
-    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { at = to }
+    withAnimation(reduceMotion ? .easeInOut(duration: 0.25) : .easeInOut(duration: 0.3)) { at = to }
   }
 
   func leave() {

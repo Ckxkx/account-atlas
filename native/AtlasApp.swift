@@ -318,8 +318,9 @@ struct TabEnter: ViewModifier {
     _shown = State(initialValue: index == tab && !(fade && Self.switched)); _selected = State(initialValue: index == tab)
   }
   private var opacity: Double {
-    if shown || reduceMotion { return 1 }
-    if fade { return 0 }
+    if shown { return 1 }
+    // 减弱动态效果 keeps the cross-fade (Apple's own substitute for motion) and drops only the slide
+    if fade || reduceMotion { return Self.glass && !fade ? 1 : 0 }
     // iOS 26: no fade around a whole page. Liquid Glass can't draw under a parent opacity below 1 — the
     // filter chips and toolbar buttons turned into white blobs for a few frames on every switch back.
     return Self.glass ? 1 : 0.35
@@ -403,9 +404,11 @@ struct TabContentEnter: ViewModifier {
     let haptic = UIImpactFeedbackGenerator(style: .light)
     haptic.prepare()
     guard let win = key, let scene = win.windowScene,
-          !UIAccessibility.isReduceMotionEnabled, overlay == nil, let snap = snapOpt else {
+          let snap = snapOpt else {
       commit(theme, store: store, wins); haptic.impactOccurred(); return
     }
+    // a reveal still on screen (a quick second tap): drop it, so this switch animates instead of snapping
+    if let o = overlay { o.isHidden = true; o.subviews.forEach { $0.removeFromSuperview() }; overlay = nil }
     let b = scene.screen.bounds
     let ov = UIWindow(windowScene: scene)
     ov.frame = b; ov.windowLevel = .statusBar + 1; ov.isUserInteractionEnabled = false
@@ -432,16 +435,27 @@ struct TabContentEnter: ViewModifier {
     ov.isHidden = false; overlay = ov
     commit(theme, store: store, wins)
 
-    let a = CABasicAnimation(keyPath: "path")
-    a.fromValue = hole(0.5); a.toValue = hole(r)
-    a.duration = 0.52
-    a.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)   // fast out, long settle
-    a.fillMode = .backwards
     let d = RevealDelegate()
     d.started = { haptic.impactOccurred() }
     d.finished = { ov.isHidden = true; ov.subviews.forEach { $0.removeFromSuperview() }; if overlay === ov { overlay = nil } }
-    a.delegate = d
-    mask.add(a, forKey: "reveal")
+    if UIAccessibility.isReduceMotionEnabled {
+      // 减弱动态效果: the old theme cross-fades away in place, no expanding circle
+      holder.layer.mask = nil
+      let a = CABasicAnimation(keyPath: "opacity")
+      a.fromValue = 1; a.toValue = 0; a.duration = 0.35
+      a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      a.fillMode = .forwards; a.isRemovedOnCompletion = false
+      a.delegate = d
+      holder.layer.add(a, forKey: "reveal")
+    } else {
+      let a = CABasicAnimation(keyPath: "path")
+      a.fromValue = hole(0.5); a.toValue = hole(r)
+      a.duration = 0.52
+      a.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)   // fast out, long settle
+      a.fillMode = .backwards
+      a.delegate = d
+      mask.add(a, forKey: "reveal")
+    }
     CATransaction.commit()
   }
   /// Keeps windows in sync with the stored theme (launch, external changes). No-op when equal.

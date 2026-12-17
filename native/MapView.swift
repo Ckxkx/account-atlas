@@ -20,7 +20,7 @@ struct MapView: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   let dbl: CFTimeInterval = 0.32
   /// node moves: a spring, or nothing at all with 减弱动态效果
-  var move: Animation? { reduceMotion ? nil : Motion.mapMove }
+  var move: Animation? { reduceMotion ? Motion.calm : Motion.mapMove }
 
   let cardH: CGFloat = 64, cardGap: CGFloat = 12, appH: CGFloat = 46, appGap: CGFloat = 8, groupGap: CGFloat = 30
 

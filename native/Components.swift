@@ -652,6 +652,8 @@ enum Motion {
   static let snappy = Animation.spring(duration: 0.32, bounce: 0)
   static let smooth = Animation.spring(duration: 0.45, bounce: 0)
   /// the relationship map: focus / zoom moves, slower than smooth so a whole column rearranging stays easy on the eye
+  /// 减弱动态效果: no springs or slides, but still a soft ease, so things never jump in one frame
+  static let calm = Animation.easeInOut(duration: 0.3)
   static let mapMove = Animation.spring(duration: 0.62, bounce: 0)
   static let gentle = Animation.spring(duration: 0.6, bounce: 0)
   static let tab = Animation.spring(duration: 0.4, bounce: 0)
