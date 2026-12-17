@@ -218,7 +218,7 @@ fun AddCard(kind: String, modifier: Modifier = Modifier) {
       Icon(Icons.Filled.Add, null, Modifier.size(30.dp), tint = pal.secondary)
       Spacer(Modifier.height(10.dp))
       T(when {
-        kind == "login" -> if (Store.data.identities.any { it.isFacebook }) "添加微信、QQ 或 Facebook" else "添加微信或 QQ"
+        kind == "login" -> if (Store.data.identities.any { it.isFacebook || it.isAlipay }) "添加微信、QQ、Facebook 或支付宝" else "添加微信、QQ 或支付宝"
         Store.data.identities.isEmpty() -> "从一个邮箱或手机号开始"
         kind == "phone" -> "添加手机号"
         else -> "添加邮箱"

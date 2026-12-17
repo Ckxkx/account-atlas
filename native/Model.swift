@@ -168,8 +168,10 @@ struct Identity: Codable, Identifiable, Hashable {
   var isAppleID: Bool { !isLogin && apple == true }
   var isQQ: Bool { isLogin && provider == "qq" }
   var isFacebook: Bool { isLogin && provider == "facebook" }
+  /// 3.0: 支付宝, whose account is a phone number or an email
+  var isAlipay: Bool { isLogin && provider == "alipay" }
   /// "wechat" | "qq" | "facebook" | "apple" for a login card (anything unknown reads as 微信)
-  var loginProvider: String { isApple ? "apple" : isQQ ? "qq" : isFacebook ? "facebook" : "wechat" }
+  var loginProvider: String { isApple ? "apple" : isQQ ? "qq" : isFacebook ? "facebook" : isAlipay ? "alipay" : "wechat" }
   /// 微信 / QQ / Facebook (login cards), 手机号, 邮箱
   var kindName: String { isLogin ? loginName(loginProvider) : isPhone ? "手机号" : "邮箱" }
 }
@@ -197,6 +199,7 @@ func idKey(type: String, provider: String?, value: String) -> String? {
   case "login":
     if provider == "apple" { return nil }
     if provider == "qq" { return "q:" + (v.contains("@") ? normEmail(v) : v.filter { $0.isASCII && $0.isNumber }) }
+    if provider == "alipay" { return "z:" + (v.contains("@") ? normEmail(v) : normPhone(v)) }
     if provider == "facebook" { return "f:" + (v.contains("@") ? normEmail(v) : digitsy(v) ? normPhone(v) : v.lowercased()) }
     return "w:" + v.lowercased()
   default: return nil
@@ -289,7 +292,7 @@ func maskValue(_ i: Identity) -> String {
     let parts = v.split(separator: "@", maxSplits: 1).map(String.init)
     return String((parts.first ?? "").prefix(2)) + "•••" + (parts.count > 1 ? "@" + parts[1] : "")
   }
-  if i.isLogin && !i.isQQ && !i.isApple && !(i.isFacebook && digitsy(v)) { return String(v.prefix(2)) + "•••" }
+  if i.isLogin && !i.isQQ && !i.isApple && !i.isAlipay && !(i.isFacebook && digitsy(v)) { return String(v.prefix(2)) + "•••" }
   let digits = v.filter(\.isNumber)
   if digits.count > 7 { return "••• •••• " + String(digits.suffix(4)) }
   return digits.count >= 4 ? "•••" + String(digits.suffix(2)) : "••••"
@@ -305,26 +308,27 @@ func idValueError(_ kind: String, _ value: String) -> String? {
   case "email": return mail ? nil : "邮箱地址格式不对"
   case "phone": return v.filter(\.isNumber).count >= 5 ? nil : "手机号至少要 5 位数字"
   case "qq": return loginValueValid(provider: "qq", value: v) ? nil : "QQ 号是 5 到 12 位数字，或填 QQ 邮箱"
+  case "alipay": return v.isEmpty ? "填一下支付宝账号（手机号或邮箱）" : loginValueValid(provider: "alipay", value: v) ? nil : "支付宝账号是手机号或邮箱"
   case "facebook": return v.isEmpty ? "填一下 Facebook 用户名、ID、邮箱或手机号" : loginValueValid(provider: "facebook", value: v) ? nil : "邮箱地址格式不对"
   default: return v.isEmpty ? "填一下微信号" : nil
   }
 }
 
 let KINDS = ["email", "phone", "login"]
-func loginDefaultColor(_ provider: String) -> String { provider == "apple" ? "#1d1d1f" : provider == "qq" ? "#12b7f5" : provider == "facebook" ? "#1877f2" : "#07c160" }
+func loginDefaultColor(_ provider: String) -> String { provider == "apple" ? "#1d1d1f" : provider == "qq" ? "#12b7f5" : provider == "facebook" ? "#1877f2" : provider == "alipay" ? "#1677ff" : "#07c160" }
 /// the login cards you can make, in picker order
-let LOGIN_PROVIDERS = ["wechat", "qq", "facebook"]
+let LOGIN_PROVIDERS = ["wechat", "qq", "facebook", "alipay"]
 /// a login provider in words ("apple": pre-2.4 data only)
-func loginName(_ provider: String) -> String { provider == "apple" ? "Apple 账户" : provider == "qq" ? "QQ" : provider == "facebook" ? "Facebook" : "微信" }
+func loginName(_ provider: String) -> String { provider == "apple" ? "Apple 账户" : provider == "qq" ? "QQ" : provider == "facebook" ? "Facebook" : provider == "alipay" ? "支付宝" : "微信" }
 /// the login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card (mirrors app.js lgGroup)
-func loginGroupName(_ d: AtlasData) -> String { d.identities.contains(where: { $0.isFacebook }) ? "社交账号" : "微信 / QQ" }
+func loginGroupName(_ d: AtlasData) -> String { d.identities.contains(where: { $0.isFacebook || $0.isAlipay }) ? "社交账号" : "微信 / QQ" }
 /// a QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice
 func autoBinds(_ d: AtlasData, provider: String?, value: String) -> [String] {
   let v = value.trimmingCharacters(in: .whitespaces)
   var out: [String] = []
-  if provider == "qq" || provider == "facebook", v.contains("@"),
+  if provider == "qq" || provider == "facebook" || provider == "alipay", v.contains("@"),
      let m = d.identities.first(where: { $0.type == "email" && normEmail($0.value) == normEmail(v) }) { out.append(m.id) }
-  if provider == "facebook", digitsy(v) {
+  if provider == "facebook" || provider == "alipay", digitsy(v) {
     let n = normPhone(v)
     if !n.isEmpty, let m = d.identities.first(where: { $0.type == "phone" && normPhone($0.value) == n }) { out.append(m.id) }
   }
@@ -337,6 +341,10 @@ func loginValueValid(provider: String, value: String) -> Bool {
   if provider == "qq" {
     let d = v.filter { $0 != " " }
     return (d.count >= 5 && d.count <= 12 && d.allSatisfy(\.isNumber)) || v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil
+  }
+  if provider == "alipay" {
+    if v.contains("@") { return v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil }
+    return digitsy(v) && v.filter(\.isNumber).count >= 5
   }
   if provider == "facebook" { return !v.contains("@") || v.range(of: "^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$", options: .regularExpression) != nil }
   if provider != "apple" { return true }

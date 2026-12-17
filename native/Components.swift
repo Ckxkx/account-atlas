@@ -32,6 +32,7 @@ let LOGIN_SKINS: [(String, Skin)] = [
   ("#07c160", Skin(name: "微信绿", stops: [("#6be39b", 0), ("#07c160", 0.45), ("#03704f", 1)])),
   ("#12b7f5", Skin(name: "QQ 蓝", stops: [("#8fe3ff", 0), ("#12b7f5", 0.46), ("#0a6fb8", 1)])),
   ("#1877f2", Skin(name: "Facebook 蓝", stops: [("#8ab8ff", 0), ("#1877f2", 0.46), ("#0b4fb0", 1)])),
+  ("#1677ff", Skin(name: "支付宝蓝", stops: [("#7fb6ff", 0), ("#1677ff", 0.46), ("#0a4fc4", 1)])),
   ("#1d1d1f", Skin(name: "石墨", stops: [("#b4b6bb", 0), ("#55575d", 0.36), ("#1d1d1f", 1)])),
 ]
 
@@ -411,6 +412,9 @@ struct LoginGlyph: View {
   var body: some View {
     if provider == "qq" {
       Text("QQ").font(.system(size: size * 0.82, weight: .heavy, design: .rounded)).fixedSize()
+    } else if provider == "alipay" {
+      // 支付宝: the character 支 (not the official logo artwork)
+      Text("支").font(.system(size: size * 0.95, weight: .heavy)).fixedSize()
     } else if provider == "facebook" {
       FacebookF().frame(width: size * 1.15, height: size * 1.15)
     } else {
@@ -536,7 +540,7 @@ struct WalletCard: View {
     if i.isLogin {
       let b = store.binds(i)
       if let v = b.first { return "绑定 " + store.title(v) + (b.count > 1 ? " 等 \(b.count) 个" : "") }
-      return i.notes.isEmpty ? (i.isApple ? "Apple ID" : i.isQQ ? "QQ 号" : i.isFacebook ? "Facebook" : "微信号") : i.notes
+      return i.notes.isEmpty ? (i.isApple ? "Apple ID" : i.isQQ ? "QQ 号" : i.isFacebook ? "Facebook" : i.isAlipay ? "支付宝账号" : "微信号") : i.notes
     }
     let ap = i.isAppleID ? "Apple ID" : ""
     if i.isPhone {
