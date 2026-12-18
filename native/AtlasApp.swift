@@ -107,13 +107,34 @@ struct RootView: View {
       WalletView().tag(0).tabItem { Label("卡包", systemImage: "rectangle.stack.fill") }
       SitesView().tag(1).tabItem { Label("全部 App", systemImage: "square.grid.2x2.fill") }
       MapView().tabEnter(2, tab: tab, dir: dir).tag(2).tabItem { Label("关系图", systemImage: "point.3.connected.trianglepath.dotted") }
+      // 3.0: 设置 is a tab now (年报、分享、开关 up top, the rest grouped), not a sheet behind the ⋯ button
+      SettingsSheet(inTab: true).tag(3).tabItem { Label("我的", systemImage: "person.crop.circle.fill") }
     }
     .environment(\.selectedTab, tab)
     .environment(\.tabDir, dir)
+    // 3.0: one Glow behind the whole TabView. While the tab bar cross-fades two pages both are part
+    // transparent for a few frames, and what showed through was the bare window (black): a dark flash on
+    // every switch. Now the dip lands on the same page colour, so the switch is a clean cross-fade.
+    .background(Glow().ignoresSafeArea())
     .sensoryFeedback(.selection, trigger: tab)
     .modifier(TabBarGlass())
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
     .sheet(item: Binding(get: { store.route }, set: { r in store.route = r })) { r in sheet(r) }
+    .fullScreenCover(isPresented: yearShown) { yearCover }
+    // an old route to the 设置 sheet, or a tip asking for it, shows the 我的 tab instead
+    .onChange(of: store.route) { _, r in if r == .settings { store.route = nil; go(3) } }
+    .onChange(of: store.tabRequest) { _, t in if let t { store.route = nil; go(t); store.tabRequest = nil } }
+  }
+
+  // 星图年报 (YearReport.swift)
+  private var yearShown: Binding<Bool> {
+    Binding(get: { store.yearReport != nil && store.route == nil }, set: { if !$0 { store.closeYearReport() } })
+  }
+  @ViewBuilder private var yearCover: some View {
+    if let y = store.yearReport {
+      YearReportView(year: y) { store.closeYearReport() }.environment(store)
+        .presentationBackground(.clear)
+    }
   }
 
   private var layered: some View {
@@ -141,7 +162,7 @@ struct RootView: View {
       switch d.string(forKey: "atlasRoute") {
       case "picker": store.route = .picker(store.active?.id)
       case "identity": if let i = store.active { store.route = .identity(i.id) }
-      case "settings": store.route = .settings
+      case "settings": tab = 3
       case "new": store.route = .newIdentity("email")
       default: break
       }
@@ -156,7 +177,7 @@ struct RootView: View {
       }
       if !store.firstRun && !store.recovered {
         // 2.6: the one-time 应用锁 suggestion takes the place of the weekly 小提示 the time it shows
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if !AppLock.shared.blocking && !AppLock.shared.maybeTip(store) { store.nudge() } }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { if !AppLock.shared.blocking && !AppLock.shared.maybeTip(store) && !YearReportInvite.maybe(store) { store.nudge() } }
       }
       DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { Task { await AppLock.shared.autoUnlock() } }
       Task { try? await Task.sleep(for: .seconds(4)); await store.backfillIcons() }
@@ -301,8 +322,9 @@ struct TabEnter: ViewModifier {
     _shown = State(initialValue: index == tab && !(fade && Self.switched)); _selected = State(initialValue: index == tab)
   }
   private var opacity: Double {
-    if shown || reduceMotion { return 1 }
-    if fade { return 0 }
+    if shown { return 1 }
+    // 减弱动态效果 keeps the cross-fade (Apple's own substitute for motion) and drops only the slide
+    if fade || reduceMotion { return Self.glass && !fade ? 1 : 0 }
     // iOS 26: no fade around a whole page. Liquid Glass can't draw under a parent opacity below 1 — the
     // filter chips and toolbar buttons turned into white blobs for a few frames on every switch back.
     return Self.glass ? 1 : 0.35
@@ -386,9 +408,11 @@ struct TabContentEnter: ViewModifier {
     let haptic = UIImpactFeedbackGenerator(style: .light)
     haptic.prepare()
     guard let win = key, let scene = win.windowScene,
-          !UIAccessibility.isReduceMotionEnabled, overlay == nil, let snap = snapOpt else {
+          let snap = snapOpt else {
       commit(theme, store: store, wins); haptic.impactOccurred(); return
     }
+    // a reveal still on screen (a quick second tap): drop it, so this switch animates instead of snapping
+    if let o = overlay { o.isHidden = true; o.subviews.forEach { $0.removeFromSuperview() }; overlay = nil }
     let b = scene.screen.bounds
     let ov = UIWindow(windowScene: scene)
     ov.frame = b; ov.windowLevel = .statusBar + 1; ov.isUserInteractionEnabled = false
@@ -415,23 +439,40 @@ struct TabContentEnter: ViewModifier {
     ov.isHidden = false; overlay = ov
     commit(theme, store: store, wins)
 
-    let a = CABasicAnimation(keyPath: "path")
-    a.fromValue = hole(0.5); a.toValue = hole(r)
-    a.duration = 0.52
-    a.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)   // fast out, long settle
-    a.fillMode = .backwards
     let d = RevealDelegate()
     d.started = { haptic.impactOccurred() }
     d.finished = { ov.isHidden = true; ov.subviews.forEach { $0.removeFromSuperview() }; if overlay === ov { overlay = nil } }
-    a.delegate = d
-    mask.add(a, forKey: "reveal")
+    if UIAccessibility.isReduceMotionEnabled {
+      // 减弱动态效果: the old theme cross-fades away in place, no expanding circle
+      holder.layer.mask = nil
+      let a = CABasicAnimation(keyPath: "opacity")
+      a.fromValue = 1; a.toValue = 0; a.duration = 0.35
+      a.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      a.fillMode = .forwards; a.isRemovedOnCompletion = false
+      a.delegate = d
+      holder.layer.add(a, forKey: "reveal")
+    } else {
+      let a = CABasicAnimation(keyPath: "path")
+      a.fromValue = hole(0.5); a.toValue = hole(r)
+      a.duration = 0.52
+      a.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)   // fast out, long settle
+      a.fillMode = .backwards
+      a.delegate = d
+      mask.add(a, forKey: "reveal")
+    }
     CATransaction.commit()
   }
   /// Keeps windows in sync with the stored theme (launch, external changes). No-op when equal.
   static func apply(_ theme: String) {
     let st = style(theme)
-    appWindows().forEach { if $0.overrideUserInterfaceStyle != st { $0.overrideUserInterfaceStyle = st } }
+    appWindows().forEach {
+      if $0.overrideUserInterfaceStyle != st { $0.overrideUserInterfaceStyle = st }
+      // the window itself under everything: the page colour (Glow's base), never the default black
+      if $0.backgroundColor != pageColor { $0.backgroundColor = pageColor }
+    }
   }
+  /// the plain page colour (Glow's base): black in dark, #f2f2f7 in light
+  static let pageColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0xf2 / 255, green: 0xf2 / 255, blue: 0xf7 / 255, alpha: 1) }
 }
 
 final class RevealDelegate: NSObject, CAAnimationDelegate {

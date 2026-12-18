@@ -133,7 +133,7 @@ fun IdentityDetail(id: String) {
         // 2.5: a QQ / 微信 made from here is already bound to this number or address: nothing to type twice
         Row(Modifier.fillMaxWidth().height(48.dp).press(0.98f) { Store.push(Route.NewIdentity("login", i.id)) }.glass(RoundedCornerShape(18.dp)),
           horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-          Icon(Icons.Filled.Add, null, tint = pal.accent); Spacer(Modifier.width(6.dp)); T("添加绑定的 QQ / 微信 / Facebook", 15f, FontWeight.SemiBold, pal.accent)
+          Icon(Icons.Filled.Add, null, tint = pal.accent); Spacer(Modifier.width(6.dp)); T("添加绑定的 QQ / 微信 / Facebook / 支付宝", 15f, FontWeight.SemiBold, pal.accent)
         }
       }
     }
@@ -147,7 +147,7 @@ fun IdentityDetail(id: String) {
     }
     // sites reached through a 微信 / Apple card bound to this number: they are affected when it changes too
     if (!i.isLogin) Store.indirectAccounts(i.id).forEach { (l, list) ->
-      SectionLabel("通过${if (l.isQQ) " QQ " else if (l.isFacebook) " Facebook " else "微信"}登录的 ${list.size} 个网站与 App")
+      SectionLabel("通过${if (l.isQQ) " QQ " else if (l.isFacebook) " Facebook " else if (l.isAlipay) "支付宝" else "微信"}登录的 ${list.size} 个网站与 App")
       Column(Modifier.padding(horizontal = 20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         list.forEach { a -> ReelRow(a) { Store.push(Route.AccountR(a.id)) } }
       }

@@ -89,7 +89,7 @@ struct IdentityDetail: View {
         }
         // 2.5: made from here, the QQ / 微信 is already bound to this number or address: nothing typed twice
         Button { store.route = .newBound(i.id) } label: {
-          Label("添加绑定的 QQ / 微信 / Facebook", systemImage: "plus").font(.system(size: 15, weight: .semibold))
+          Label("添加绑定的 QQ / 微信 / Facebook / 支付宝", systemImage: "plus").font(.system(size: 15, weight: .semibold))
             .frame(maxWidth: .infinity).frame(height: 48)
             .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }.buttonStyle(PressStyle(scale: 0.98))
@@ -103,7 +103,7 @@ struct IdentityDetail: View {
       ForEach(store.boundLogins(i.id)) { l in
         let more = store.accounts(of: l.id).filter { !seen.contains($0.id) }
         if !more.isEmpty {
-          section("通过\(l.isQQ ? " QQ " : l.isFacebook ? " Facebook " : "微信")登录的 \(more.count) 个网站与 App")
+          section("通过\(l.isQQ ? " QQ " : l.isFacebook ? " Facebook " : l.isAlipay ? "支付宝" : "微信")登录的 \(more.count) 个网站与 App")
           VStack(spacing: 8) {
             ForEach(more) { a in
               Button { store.route = .account(a.id) } label: { ReelRow(account: a) }.buttonStyle(PressStyle(scale: 0.98))

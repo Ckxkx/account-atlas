@@ -10,10 +10,10 @@ on:
         type: boolean
         default: false
   pull_request:
-    paths: ['android/**', 'icons/**', 'backgrounds/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'icons/**', 'backgrounds/**', 'avatars/**', '.github/workflows/android.yml']
   push:
     branches: [main, dev]
-    paths: ['android/**', 'icons/**', 'backgrounds/**', '.github/workflows/android.yml']
+    paths: ['android/**', 'icons/**', 'backgrounds/**', 'avatars/**', '.github/workflows/android.yml']
   workflow_call:
     inputs:
       version:

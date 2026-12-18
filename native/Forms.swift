@@ -55,14 +55,14 @@ struct IdentityForm: View {
     switch type {
     case "email": return "name@example.com"
     case "phone": return "+86 138 0000 0000"
-    default: return provider == "qq" ? "QQ 号或 QQ 邮箱" : provider == "facebook" ? "用户名、ID、邮箱或手机号" : "wxid 或自定义微信号"
+    default: return provider == "qq" ? "QQ 号或 QQ 邮箱" : provider == "facebook" ? "用户名、ID、邮箱或手机号" : provider == "alipay" ? "支付宝绑定的手机号或邮箱" : "wxid 或自定义微信号"
     }
   }
   var sample: String {
     switch type {
     case "email": return "name@example.com"
     case "phone": return "+86 138 0000 0000"
-    default: return provider == "qq" ? "10001" : provider == "facebook" ? "atlas.fb" : "wxid_example"
+    default: return provider == "qq" ? "10001" : provider == "facebook" ? "atlas.fb" : provider == "alipay" ? "138 0000 0000" : "wxid_example"
     }
   }
   /// emails and phones a login card can be bound to
@@ -115,23 +115,24 @@ struct IdentityForm: View {
         .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
         if isLogin {
           Section {
-            HStack(spacing: 10) {
+            HStack(spacing: 8) {
               providerPill("wechat", "微信")
               providerPill("qq", "QQ")
               providerPill("facebook", "Facebook")
+              providerPill("alipay", "支付宝")
             }
             .listRowBackground(Color.clear).listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 0, trailing: 0))
           }
         }
         Section {
           TextField(placeholder, text: $value)
-            .keyboardType(type == "email" ? .emailAddress : type == "phone" ? .phonePad : (isLogin && provider == "qq") ? .numbersAndPunctuation : .asciiCapable)
+            .keyboardType(type == "email" ? .emailAddress : type == "phone" ? .phonePad : (isLogin && (provider == "qq" || provider == "alipay")) ? .numbersAndPunctuation : .asciiCapable)
             .textInputAutocapitalization(.never).autocorrectionDisabled()
           TextField("标签：主力、小号、工作…", text: $label)
         } header: { Text(fieldTitle) } footer: {
           if let d = dup { Text("已经有这个\(d.kindName)了（\(store.title(d))），不用重复添加。") }
           else if isLogin && provider == "qq" && !trimmed.isEmpty && !valid { Text("QQ 号是 5 到 12 位数字，或填 QQ 邮箱。") }
-          else if isLogin && provider == "facebook" && !trimmed.isEmpty, let e = idValueError("facebook", trimmed) { Text(e) }
+          else if isLogin && (provider == "facebook" || provider == "alipay") && !trimmed.isEmpty, let e = idValueError(provider, trimmed) { Text(e) }
         }
         if !isLogin {
           Section {
@@ -285,7 +286,7 @@ struct IdentityForm: View {
     switch type {
     case "email": return "地址"
     case "phone": return "号码"
-    default: return provider == "qq" ? "QQ 号" : provider == "facebook" ? "Facebook 账号" : "微信号"
+    default: return provider == "qq" ? "QQ 号" : provider == "facebook" ? "Facebook 账号" : provider == "alipay" ? "支付宝账号" : "微信号"
     }
   }
 
@@ -294,7 +295,7 @@ struct IdentityForm: View {
     return Button { withAnimation(Motion.snappy) { provider = p } } label: {
       HStack(spacing: 6) {
         LoginGlyph(provider: p, size: 15, filled: true)
-        Text(name).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.8)
+        Text(name).font(.system(size: 15, weight: .semibold)).lineLimit(1).minimumScaleFactor(0.7)
       }
       .frame(maxWidth: .infinity).frame(height: 40)
       .foregroundStyle(on ? Color.white : Color.primary)
@@ -541,7 +542,7 @@ struct IdentityPicks: View {
   /// 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to; unbound ones come last
   var list: [Identity] {
     let x = store.index
-    let logins = x.logins.filter { !$0.isQQ && !$0.isFacebook } + x.logins.filter(\.isQQ) + x.logins.filter(\.isFacebook)
+    let logins = x.logins.filter { !$0.isQQ && !$0.isFacebook && !$0.isAlipay } + x.logins.filter(\.isQQ) + x.logins.filter(\.isFacebook) + x.logins.filter(\.isAlipay)
     var under: [String: [Identity]] = [:], loose: [Identity] = []
     for l in logins { if let v = store.via(l) { under[v.id, default: []].append(l) } else { loose.append(l) } }
     return (x.emails + x.phones).flatMap { [$0] + (under[$0.id] ?? []) } + loose
@@ -574,7 +575,7 @@ struct IdentityPicks: View {
       .sensoryFeedback(.selection, trigger: on)
     }
     Button { creating = true } label: {
-      Label(list.isEmpty ? "新建身份（邮箱、手机号、微信、QQ 或 Facebook）" : "新建身份", systemImage: "plus.circle.fill")
+      Label(list.isEmpty ? "新建身份（邮箱、手机号、微信、QQ、Facebook 或支付宝）" : "新建身份", systemImage: "plus.circle.fill")
     }
     .sheet(isPresented: $creating) {
       QuickIdentitySheet { id in withAnimation(Motion.snappy) { if !selected.contains(id) { selected.append(id) } } }
@@ -621,6 +622,7 @@ struct QuickIdentitySheet: View {
     case "wechat": return "wxid 或自定义微信号"
     case "qq": return "QQ 号或 QQ 邮箱"
     case "facebook": return "Facebook 用户名、ID、邮箱或手机号"
+    case "alipay": return "支付宝绑定的手机号或邮箱"
     default: return "name@example.com"
     }
   }
@@ -635,9 +637,10 @@ struct QuickIdentitySheet: View {
             Text("微信").tag("wechat")
             Text("QQ").tag("qq")
             Text("Facebook").tag("facebook")
+            Text("支付宝").tag("alipay")
           }.pickerStyle(.segmented)
           TextField(placeholder, text: $value)
-            .keyboardType(kind == "email" ? .emailAddress : kind == "phone" ? .phonePad : kind == "qq" ? .numbersAndPunctuation : .asciiCapable)
+            .keyboardType(kind == "email" ? .emailAddress : kind == "phone" ? .phonePad : (kind == "qq" || kind == "alipay") ? .numbersAndPunctuation : .asciiCapable)
             .textInputAutocapitalization(.never).autocorrectionDisabled().focused($focused)
         } footer: {
           if let h = hit { Text("已经有这个\(h.kindName)了（\(store.title(h))），会直接选上它。") }

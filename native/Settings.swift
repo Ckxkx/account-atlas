@@ -9,7 +9,10 @@ struct BackupDoc: FileDocument {
   func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
 }
 
+/// 我的 (3.0): a tab of its own. Up top the 年报 and 分享 cards and the everyday switches as tiles, then the rest
+/// in three groups (同步与备份 / 整理 / 帮助与关于). Still opens as a sheet for old routes (inTab: false).
 struct SettingsSheet: View {
+  var inTab = false
   @Environment(Store.self) var store
   @EnvironmentObject var sync: Sync
   @Environment(\.dismiss) var dismiss
@@ -32,14 +35,18 @@ struct SettingsSheet: View {
   }
   private var settingsForm: some View {
     Form {
-      topSections
-      lockSection
-      midSections
-      endSections
+      heroSection
+      privacySection
+      lookSection
+      dataSection
+      aboutSection
+      footSection
     }
     .tint(.accentColor)
-    .navigationTitle("设置").navigationBarTitleDisplayMode(.inline)
-    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } }
+    .contentMargins(.top, inTab ? 0 : 8, for: .scrollContent)
+    .modifier(MeEnter(inTab: inTab))
+    .navigationTitle("我的").navigationBarTitleDisplayMode(inTab ? .large : .inline)
+    .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } } }
     .navigationDestination(isPresented: $exportForm) { ExportView() }
   }
 
@@ -49,99 +56,143 @@ struct SettingsSheet: View {
   static func iconTag(_ alt: String?) -> String { alt == "AppIconClassic" ? "AppIconClassic" : "" }
   @State private var appIcon: String = SettingsSheet.iconTag(UIApplication.shared.alternateIconName)
   private func setAppIcon(_ name: String) {
-    guard UIApplication.shared.supportsAlternateIcons, name != Self.iconTag(UIApplication.shared.alternateIconName) else { return }
-    let old = appIcon
+    guard UIApplication.shared.supportsAlternateIcons else { return }
     appIcon = name
-    UIApplication.shared.setAlternateIconName(name.isEmpty ? nil : name) { err in
-      if err != nil { DispatchQueue.main.async { appIcon = old } }
+    IconSwitcher.shared.request(name) { now, failed in
+      appIcon = now
+      if failed { store.show("图标没换成功，稍后再试一次") }
     }
   }
-  @ViewBuilder private var topSections: some View {
+  private func openReport() {
+    let y = YearReport.defaultYear()
+    if inTab { store.openYearReport(y); return }
+    // the report is full screen over the app: close this sheet first, then open it
+    store.route = nil
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { store.openYearReport(y) }
+  }
+
+  /// the star-map panel (cards, numbers, 分享) and the 年报 strip under it: the only two custom pieces on the page,
+  /// the rest is a plain grouped list with Settings-style icons
+  @ViewBuilder private var heroSection: some View {
     Section {
-      NavigationLink { SyncView() } label: {
-        HStack {
-          Label("加密同步", systemImage: "icloud")
-          Spacer()
-          Text(syncStatus).foregroundStyle(.secondary).font(.system(size: 14))
-        }
-      }
+      MeHero { store.route = .share }
+      Button(action: openReport) { MeReportStrip(year: YearReport.defaultYear()) }.buttonStyle(PressStyle(scale: 0.97))
     }
+    .listRowBackground(Color.clear)
+    .listRowInsets(EdgeInsets(top: 5, leading: 0, bottom: 5, trailing: 0))
+    .listRowSeparator(.hidden)
+  }
+
+  @ViewBuilder private var privacySection: some View {
+    let ok = AppLock.available()
     Section {
       // 2.6: with the 应用锁 on, showing every value (turning this off) asks for Face ID / passcode first
       Toggle(isOn: Binding(get: { store.maskValues }, set: { v in
         if v { withAnimation(Motion.smooth) { store.maskValues = true } } else { lock.reveal { withAnimation(Motion.smooth) { store.maskValues = false } } }
-      })) { Label("默认隐藏账号", systemImage: "eye.slash") }
-      Toggle(isOn: Binding(get: { store.hideNames }, set: { v in store.hideNames = v }).animation(Motion.smooth)) { Label("隐藏用户名", systemImage: "person.crop.circle.badge.xmark") }
+      })) { MeRow("默认隐藏账号", "eye.slash.fill", "#5e5ce6") }
+      Toggle(isOn: Binding(get: { store.hideNames }, set: { v in store.hideNames = v }).animation(Motion.smooth)) { MeRow("隐藏用户名", "person.crop.circle.badge.xmark", "#8e8e93") }
+      Toggle(isOn: Binding(get: { lock.enabled }, set: { v in Task { await lock.setEnabled(v) } })) { MeRow("应用锁", "lock.fill", "#30b158") }
+        .disabled(!ok && !lock.enabled)
+      if lock.enabled {
+        Picker(selection: Binding(get: { lock.relockSec }, set: { lock.setRelock($0) })) {
+          ForEach(AppLock.relockOptions, id: \.self) { s in Text(AppLock.relockName(s)).tag(s) }
+        } label: { MeRow("重新锁定", "timer", "#30b158") }
+      }
+    } header: { Text("隐私") } footer: {
+      Text(ok ? "账号默认打码，卡片上的眼睛可以临时显示，App 退到后台会重新打码。应用锁开启后，打开账号星图和查看完整账号要验证\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "或")锁屏密码。"
+           : "账号默认打码，卡片上的眼睛可以临时显示。应用锁要先在系统设置中设置锁屏密码。")
+    }
+  }
+
+  @ViewBuilder private var lookSection: some View {
+    Section {
       Picker(selection: Binding(get: { store.theme }, set: { ThemeFX.set($0, store: store) })) {
         Text("深色").tag("dark")
         Text("浅色").tag("light")
         Text("跟随系统").tag("system")
-      } label: { Label("外观", systemImage: "circle.lefthalf.filled") }
+      } label: { MeRow("外观", "circle.lefthalf.filled", "#0a84ff") }
       // 2.7 可更换图标 / 2.8 新 Logo: 星轨 = AppIcon (or the 2.7 alternate AppIconStar), 经典 = AppIconClassic
       // (all compiled by actool, see ios.yml)
       Picker(selection: Binding(get: { appIcon }, set: { setAppIcon($0) })) {
         Text("星轨").tag("")
         Text("经典").tag("AppIconClassic")
-      } label: { Label("App 图标", systemImage: "app.badge") }
-      NavigationLink { OrderView() } label: { Label("调整卡片顺序", systemImage: "arrow.up.arrow.down") }
-      NavigationLink { CategoriesView() } label: { Label("分类管理", systemImage: "folder") }
-      Button { store.startTour(firstRun: false) } label: { Label("操作演示", systemImage: "hand.tap") }
-    } footer: { Text("账号默认打码，卡片上的眼睛可以临时显示，App 退到后台会重新打码。") }
+      } label: { MeRow("App 图标", "app.badge.fill", "#ff9f0a") }
+      NavigationLink { OrderView() } label: { MeRow("卡片顺序", "rectangle.stack.fill", "#ff375f") }
+      NavigationLink { CategoriesView() } label: { MeRow("分类管理", "folder.fill", "#64d2ff") }
+    } header: { Text("外观与整理") }
   }
-  @ViewBuilder private var midSections: some View {
+
+  @ViewBuilder private var dataSection: some View {
     Section {
-      Button { store.route = .share } label: { Label("分享我的星图", systemImage: "square.and.arrow.up.on.square") }
-    } footer: { Text("生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。") }
-    Section {
-      // 2.6: exporting always asks for Face ID / passcode first, then offers a password for the file
-      Button { Task { if await lock.require("导出备份") { exportForm = true } } } label: { Label("导出备份", systemImage: "square.and.arrow.up") }
-      Button { importing = true } label: { Label("导入备份", systemImage: "square.and.arrow.down") }
-      if store.hasDemo {
-        Button(role: .destructive) { store.clearDemo() } label: { Label("清除示例数据", systemImage: "xmark.bin") }
-      } else {
-        Button { askDemo = true } label: { Label("载入示例", systemImage: "text.badge.plus") }.disabled(!store.canLoadDemo)
+      NavigationLink { SyncView() } label: {
+        HStack {
+          MeRow("加密同步", "icloud.fill", "#0a84ff")
+          Spacer()
+          Text(syncStatus).foregroundStyle(.secondary).font(.system(size: 15))
+        }
       }
-      if let t = store.restoreTitle {
-        Button { askRestore = true } label: {
-          HStack {
-            Label(t, systemImage: "arrow.counterclockwise")
-            Spacer()
-            Text(Date(timeIntervalSince1970: store.restoreAt / 1000).formatted(date: .abbreviated, time: .shortened)).font(.system(size: 13)).foregroundStyle(.secondary)
+      NavigationLink { backupPage } label: { MeRow("备份与恢复", "externaldrive.fill", "#8e8e93") }
+    } header: { Text("数据") }
+  }
+
+  /// 备份与恢复: export / import, the restore point, 示例数据 and 清空 — used now and then, so one level down
+  private var backupPage: some View {
+    Form {
+      Section {
+        // 2.6: exporting always asks for Face ID / passcode first, then offers a password for the file
+        Button { Task { if await lock.require("导出备份") { exportForm = true } } } label: { Label("导出备份", systemImage: "square.and.arrow.up") }
+        Button { importing = true } label: { Label("导入备份", systemImage: "square.and.arrow.down") }
+        if let t = store.restoreTitle {
+          Button { askRestore = true } label: {
+            HStack {
+              Label(t, systemImage: "arrow.counterclockwise")
+              Spacer()
+              Text(Date(timeIntervalSince1970: store.restoreAt / 1000).formatted(date: .abbreviated, time: .shortened)).font(.system(size: 13)).foregroundStyle(.secondary)
+            }
           }
         }
+      } footer: { Text("备份是 JSON 文件，和网页版通用。导入或清空前的数据会先存一份，可以在这里恢复。") }
+      Section {
+        if store.hasDemo {
+          Button(role: .destructive) { store.clearDemo() } label: { Label("清除示例数据", systemImage: "xmark.bin") }
+        } else {
+          Button { askDemo = true } label: { Label("载入示例", systemImage: "text.badge.plus") }.disabled(!store.canLoadDemo)
+        }
+      } footer: {
+        if !store.hasDemo { Text(sync.on ? "开着同步时不能载入示例。" : store.hasReal ? "已经有自己的数据时不能载入示例，免得和真实数据混在一起。" : "加入几个虚构的邮箱、手机号和 App，看看星图长什么样。") }
       }
-    } footer: {
-      Text("备份是 JSON 文件，和网页版通用。" + (store.hasDemo ? "" : sync.on ? "开着同步时不能载入示例。" : store.hasReal ? "已经有自己的数据时不能载入示例，免得和真实数据混在一起。" : ""))
+      Section {
+        Button(role: .destructive) { askWipe = true } label: { Label("清空全部数据", systemImage: "trash") }
+      }
     }
+    .navigationTitle("备份与恢复").navigationBarTitleDisplayMode(.inline)
   }
-  @ViewBuilder private var endSections: some View {
+
+  @ViewBuilder private var aboutSection: some View {
     Section {
-      Link(destination: URL(string: "https://wwbsj.lanzoup.com/b01i61dn1a")!) {
-        HStack {
-          Label("下载新版本", systemImage: "arrow.up.forward.app")
-          Spacer()
-          Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String).map { "当前 " + $0 } ?? "").foregroundStyle(.secondary)
-        }
-      }
+      Button { store.startTour(firstRun: false) } label: { MeRow("操作演示", "hand.tap.fill", "#bf5af2") }
       // 软件更新: its own page (checks when opened; 自动检查更新 is there too)
-      NavigationLink { SoftwareUpdateView() } label: { Label("软件更新", systemImage: "arrow.triangle.2.circlepath") }
-    } footer: { Text("在蓝奏云下载，密码 0874。直接覆盖安装，数据不会丢失。") }
-    Section {
-      Link(destination: URL(string: "https://github.com/Ckxkx/account-atlas")!) {
+      NavigationLink { SoftwareUpdateView() } label: {
         HStack {
-          Label("源代码 / GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right")
+          MeRow("软件更新", "arrow.triangle.2.circlepath", "#30b158")
           Spacer()
-          Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
+          Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "").foregroundStyle(.secondary).font(.system(size: 15))
         }
       }
-    }
+      Link(destination: URL(string: "https://wwbsj.lanzoup.com/b01i61dn1a")!) {
+        HStack { MeRow("下载新版本", "arrow.down.circle.fill", "#0a84ff"); Spacer(); MeOut() }
+      }
+      Link(destination: URL(string: "https://github.com/Ckxkx/account-atlas")!) {
+        HStack { MeRow("源代码", "chevron.left.forwardslash.chevron.right", "#1d1d1f"); Spacer(); MeOut() }
+      }
+    } header: { Text("帮助与关于") } footer: { Text("新版本在蓝奏云下载，密码 0874，直接覆盖安装，数据不会丢失。") }
+  }
+
+  @ViewBuilder private var footSection: some View {
     Section {
-      Button(role: .destructive) { askWipe = true } label: { Label("清空全部数据", systemImage: "trash") }
-    }
-    Section {
-      VStack(spacing: 6) {
-        Text("账号星图").font(.system(size: 15, weight: .semibold))
-        Text("密码存本机钥匙串，开同步时端到端加密同步，不备份 · 数据只在本机和你自己的私有 Gist / WebDAV").font(.system(size: 12)).foregroundStyle(.secondary)
+      VStack(spacing: 4) {
+        Text("账号星图").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary)
+        Text("数据只在本机和你自己的私有 Gist / WebDAV · 密码存本机钥匙串").font(.system(size: 11)).foregroundStyle(.tertiary).multilineTextAlignment(.center)
       }.frame(maxWidth: .infinity)
     }.listRowBackground(Color.clear)
   }
@@ -176,7 +227,7 @@ struct SettingsSheet: View {
     .alert("导入备份？", isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } })) {
       Button("导入") { if let d = pendingImport, store.importBackup(d) { dismiss() }; pendingImport = nil }
       Button("取消", role: .cancel) { pendingImport = nil }
-    } message: { Text("导入会替换现在的 \(store.data.identities.count) 个身份和 \(store.data.accounts.count) 个网站与 App。替换前的数据会先存一份，可以在设置里恢复。") }
+    } message: { Text("导入会替换现在的 \(store.data.identities.count) 个身份和 \(store.data.accounts.count) 个网站与 App。替换前的数据会先存一份，可以在「备份与恢复」里换回来。") }
     .alert("载入示例数据？", isPresented: $askDemo) {
       Button("载入") { store.loadDemo(); dismiss() }
       Button("取消", role: .cancel) {}
@@ -216,22 +267,6 @@ struct SettingsSheet: View {
         encImport = nil
         store.show("这不是账号星图的备份文件")
       }
-    }
-  }
-
-  // 2.6 应用锁
-  @ViewBuilder var lockSection: some View {
-    let ok = AppLock.available()
-    Section {
-      Toggle(isOn: Binding(get: { lock.enabled }, set: { v in Task { await lock.setEnabled(v) } })) { Label("应用锁", systemImage: "lock") }
-        .disabled(!ok && !lock.enabled)
-      if lock.enabled {
-        Picker(selection: Binding(get: { lock.relockSec }, set: { lock.setRelock($0) })) {
-          ForEach(AppLock.relockOptions, id: \.self) { s in Text(AppLock.relockName(s)).tag(s) }
-        } label: { Label("重新锁定", systemImage: "timer") }
-      }
-    } footer: {
-      Text(ok ? "打开账号星图、或离开后再回来时，要验证\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "或")锁屏密码。开启后，查看完整账号也要先验证。" : "请先在系统设置中设置锁屏密码")
     }
   }
 
@@ -613,5 +648,215 @@ struct ExportView: View {
       busy = false
       if let out { doc = BackupDoc(data: out); exporting = true } else { error = "加密失败" }
     }
+  }
+}
+
+/// a list row in the Settings style: white symbol on a small coloured squircle, then the title
+private struct MeRow: View {
+  let title: String, icon: String, color: String
+  init(_ t: String, _ i: String, _ c: String) { title = t; icon = i; color = c }
+  var body: some View {
+    HStack(spacing: 12) {
+      Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
+        .frame(width: 29, height: 29)
+        .background(Color(hex: color).gradient, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      Text(title).foregroundStyle(.primary)
+    }
+  }
+}
+private struct MeOut: View {
+  var body: some View { Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary) }
+}
+
+/// 我的 header: the user's own star map in miniature. A night panel tinted by the first card, the first three
+/// identity cards fanned out like the wallet, the three numbers that matter and the 分享 button.
+private struct MeHero: View {
+  @Environment(Store.self) var store
+  let share: () -> Void
+  @State var editing = false
+  var body: some View {
+    let name = store.profile.nameText
+    let d = store.realData
+    let ids = d.identities.filter { !$0.isDemo }
+    let accs = d.accounts.filter { $0.demo != true }
+    let first = accs.map(\.createdAt).min()
+    let days = first.map { max(1, Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: Date(timeIntervalSince1970: $0 / 1000)), to: Date()).day ?? 0) } ?? 0
+    let fan = Array((store.index.emails + store.index.phones + store.index.logins).filter { !$0.isDemo }.prefix(3))
+    let tint = Color(hex: fan.first.map { cardTint($0) } ?? "#5e5ce6")
+    VStack(alignment: .leading, spacing: 0) {
+      HStack(alignment: .top) {
+        Button { editing = true } label: {
+          HStack(spacing: 11) {
+            AvatarView(size: 48)
+            VStack(alignment: .leading, spacing: 2) {
+              Text(name.isEmpty ? "给自己起个名字" : name).font(.system(size: 17, weight: .bold)).foregroundStyle(.white.opacity(name.isEmpty ? 0.75 : 1)).lineLimit(1)
+              HStack(spacing: 3) {
+                Text(name.isEmpty ? "点这里换头像" : "我的星图")
+                Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold))
+              }.font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+            }
+          }.contentShape(Rectangle())
+        }.buttonStyle(PressStyle(scale: 0.96))
+        Spacer(minLength: 8)
+        MeFan(cards: fan).padding(.top, 2).padding(.trailing, 6)
+      }
+      Spacer(minLength: 14)
+      HStack(alignment: .top) {
+        VStack(alignment: .leading, spacing: 4) {
+          if accs.isEmpty {
+            Text("还没有星星").font(.system(size: 30, weight: .heavy, design: .rounded)).foregroundStyle(.white)
+          } else {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+              Text("\(accs.count)").font(.system(size: 36, weight: .heavy, design: .rounded)).foregroundStyle(.white).contentTransition(.numericText())
+              Text("个 App").font(.system(size: 15, weight: .bold)).foregroundStyle(.white.opacity(0.9))
+            }
+            Text("绑定在 \(Set(accs.flatMap(\.identityIds)).intersection(ids.map(\.id)).count) 个身份上 · 相伴 \(days) 天")
+              .font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.6))
+          }
+        }
+        Spacer(minLength: 0)
+      }
+      Spacer(minLength: 16)
+      HStack(alignment: .bottom, spacing: 0) {
+        let logins = ids.filter(\.isLogin)
+        num("\(ids.filter { $0.type == "email" }.count)", "邮箱")
+        bar
+        num("\(ids.filter { $0.type == "phone" }.count)", "手机号")
+        if !logins.isEmpty {
+          bar
+          num("\(logins.count)", loginGroupName(d).replacingOccurrences(of: " ", with: ""))
+        }
+        Spacer(minLength: 8)
+        Button(action: share) {
+          Label("分享", systemImage: "square.and.arrow.up").font(.system(size: 14, weight: .semibold)).foregroundStyle(.black)
+            .padding(.horizontal, 14).frame(height: 34).background(.white, in: Capsule())
+        }.buttonStyle(PressStyle(scale: 0.94)).disabled(accs.isEmpty).opacity(accs.isEmpty ? 0.5 : 1)
+      }
+    }
+    .padding(18)
+    .frame(maxWidth: .infinity, minHeight: 230, alignment: .topLeading)
+    .background {
+      ZStack {
+        LinearGradient(colors: [Color(hex: "#0b0b1a"), Color(hex: "#15122e")], startPoint: .top, endPoint: .bottom)
+        RadialGradient(colors: [tint.opacity(0.55), .clear], center: UnitPoint(x: 0.95, y: 0.05), startRadius: 0, endRadius: 260)
+        MeStars()
+      }
+    }
+    .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+    .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
+    .environment(\.colorScheme, .dark)
+    .sheet(isPresented: $editing) { ProfileEditor().environment(store).presentationDetents([.large]) }
+  }
+  var bar: some View { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 26).padding(.horizontal, 14) }
+  func num(_ n: String, _ l: String) -> some View {
+    VStack(alignment: .leading, spacing: 1) {
+      Text(n).font(.system(size: 19, weight: .bold, design: .rounded)).foregroundStyle(.white).contentTransition(.numericText())
+      Text(l).font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.55))
+    }
+  }
+}
+
+/// up to three mini cards fanned like a hand of cards; empty outlines when there are none yet
+private struct MeFan: View {
+  let cards: [Identity]
+  var body: some View {
+    ZStack {
+      if cards.isEmpty {
+        ForEach(0..<3, id: \.self) { k in
+          RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(.white.opacity(0.25), style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            .frame(width: 74, height: 48).rotationEffect(.degrees(Double(k - 1) * 11), anchor: .bottom).offset(x: CGFloat(k - 1) * 16)
+        }
+      } else {
+        ForEach(Array(cards.enumerated().reversed()), id: \.element.id) { k, i in
+          let n = cards.count, c = Double(k) - Double(n - 1) / 2
+          IdentityGlyph(identity: i, size: 15).foregroundStyle(.white).frame(width: 74, height: 48)
+            .background(skinGradient(cardTint(i)), in: CardShape(sim: i.isPhone))
+            .shadow(color: .black.opacity(0.35), radius: 6, y: 3)
+            .rotationEffect(.degrees(c * 11), anchor: .bottom)
+            .offset(x: CGFloat(c) * 16, y: CGFloat(abs(c)) * 3)
+        }
+      }
+    }
+    .frame(width: 120, height: 64)
+  }
+}
+
+private struct MeStars: View {
+  var body: some View {
+    Canvas { ctx, size in
+      var g = SplitMix(seed: 7)
+      for _ in 0..<38 {
+        let x = g.next() * size.width, y = g.next() * size.height, r = 0.4 + g.next() * 1.1, a = 0.15 + g.next() * 0.45
+        ctx.fill(Path(ellipseIn: CGRect(x: x - r, y: y - r, width: r * 2, height: r * 2)), with: .color(.white.opacity(a)))
+      }
+    }.allowsHitTesting(false)
+  }
+}
+
+/// the 年报 strip: one slim line, the report's own sunset gradient
+private struct MeReportStrip: View {
+  let year: Int
+  var body: some View {
+    HStack(spacing: 12) {
+      Text(String(year)).font(.system(size: 15, weight: .black, design: .rounded)).foregroundStyle(Color(hex: "#241046"))
+        .padding(.horizontal, 8).frame(height: 26).background(Color(hex: "#ffd60a"), in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+      VStack(alignment: .leading, spacing: 1) {
+        Text("星图年报").font(.system(size: 16, weight: .bold)).foregroundStyle(.white)
+        Text(YearReport.inSeason() ? "这一年你在哪里留下了账号" : "这一年到现在").font(.system(size: 12, weight: .medium)).foregroundStyle(.white.opacity(0.8))
+      }
+      Spacer(minLength: 0)
+      Image(systemName: "chevron.right").font(.system(size: 13, weight: .bold)).foregroundStyle(.white.opacity(0.8))
+    }
+    .padding(.horizontal, 16).frame(height: 62)
+    .background(LinearGradient(colors: [Color(hex: "#3b1a7a"), Color(hex: "#c0306a"), Color(hex: "#ff8a00")], startPoint: .leading, endPoint: .trailing),
+                in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+    .contentShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+  }
+}
+
+/// the tab's content slides in like 卡包 / 全部 App; as a sheet nothing extra
+private struct MeEnter: ViewModifier {
+  let inTab: Bool
+  func body(content: Content) -> some View { if inTab { content.tabContentEnter(3) } else { content } }
+}
+
+
+/// 3.0: switching the App 图标 several times in a row failed ("多次更换图标会失败"). iOS rejects a
+/// setAlternateIconName that arrives while the previous change (and its system alert) is still in flight,
+/// usually with "Resource temporarily unavailable", and the old code then put the picker back to a stale value.
+/// Now calls go one at a time: taps while one is running only replace the pending target, the latest one wins,
+/// and a failed call is retried twice after a short pause before the picker shows what is really on the icon.
+@MainActor final class IconSwitcher {
+  static let shared = IconSwitcher()
+  private var busy = false
+  private var target: String? = nil
+  private var tries = 0
+  private var done: ((String, Bool) -> Void)? = nil
+
+  func request(_ name: String, done: @escaping (String, Bool) -> Void) {
+    target = name; tries = 0; self.done = done
+    if !busy { next() }
+  }
+  private var current: String { SettingsSheet.iconTag(UIApplication.shared.alternateIconName) }
+  private func next() {
+    guard let want = target else { return }
+    if want == current { target = nil; done?(want, false); return }
+    busy = true
+    UIApplication.shared.setAlternateIconName(want.isEmpty ? nil : want) { err in
+      let failed = err != nil
+      Task { @MainActor in
+        // give the system alert a moment to go before the next change
+        try? await Task.sleep(nanoseconds: failed ? 800_000_000 : 350_000_000)
+        IconSwitcher.shared.finished(want, failed: failed)
+      }
+    }
+  }
+  private func finished(_ want: String, failed: Bool) {
+    busy = false
+    if failed && target == want {
+      tries += 1
+      if tries > 2 { target = nil; done?(current, true); return }
+    }
+    next()
   }
 }

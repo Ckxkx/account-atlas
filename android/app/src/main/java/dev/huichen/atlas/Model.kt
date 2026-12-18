@@ -95,8 +95,10 @@ data class Identity(
   val isAppleID get() = !isLogin && apple == true
   val isQQ get() = isLogin && provider == "qq"
   val isFacebook get() = isLogin && provider == "facebook"
+  /** 3.0: 支付宝, whose account is a phone number or an email */
+  val isAlipay get() = isLogin && provider == "alipay"
   /** 微信, and any login whose provider this build doesn't know (as before) */
-  val isWechat get() = isLogin && !isApple && !isQQ && !isFacebook
+  val isWechat get() = isLogin && !isApple && !isQQ && !isFacebook && !isAlipay
 }
 
 // MARK: 2.4 — one identity per email / phone; Apple ID is a flag on it (mirrors app.js / Model.swift)
@@ -119,6 +121,7 @@ fun idKey(type: String, provider: String?, value: String): String? {
     "login" -> when (provider) {
       "apple" -> null
       "qq" -> "q:" + (if (v.contains('@')) normEmail(v) else v.filter { it in '0'..'9' })
+      "alipay" -> "z:" + (if (v.contains('@')) normEmail(v) else normPhone(v))
       "facebook" -> "f:" + (if (v.contains('@')) normEmail(v) else if (digitsy(v)) normPhone(v) else v.lowercase())
       else -> "w:" + v.lowercase()
     }
@@ -261,6 +264,7 @@ fun idValueError(kind: String, value: String): String? {
     "email" -> if (Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)) null else "邮箱地址格式不对"
     "phone" -> if (v.count { it.isDigit() } >= 5) null else "手机号至少要 5 位数字"
     "qq" -> if (validLogin("qq", v)) null else "QQ 号是 5 到 12 位数字，或填 QQ 邮箱"
+    "alipay" -> if (v.isEmpty()) "填一下支付宝账号（手机号或邮箱）" else if (validLogin("alipay", v)) null else "支付宝账号是手机号或邮箱"
     "facebook" -> if (v.isEmpty()) "填一下 Facebook 用户名、ID、邮箱或手机号" else if (validLogin("facebook", v)) null else "邮箱地址格式不对"
     else -> if (v.isEmpty()) "填一下微信号" else null
   }
@@ -281,18 +285,18 @@ fun picIds(d: AtlasData): Set<String> = d.identities.mapNotNull { it.pic?.takeIf
 val KINDS = listOf("email", "phone", "login")
 fun kindRank(t: String) = KINDS.indexOf(t).let { if (it < 0) KINDS.size else it }
 
-fun providerName(p: String?) = when (p) { "apple" -> "Apple 账户"; "qq" -> "QQ"; "facebook" -> "Facebook"; else -> "微信" }   // apple: pre-2.4 data only
-fun providerColor(p: String?) = when (p) { "apple" -> "#1d1d1f"; "qq" -> "#12b7f5"; "facebook" -> "#1877f2"; else -> "#07c160" }
+fun providerName(p: String?) = when (p) { "apple" -> "Apple 账户"; "qq" -> "QQ"; "facebook" -> "Facebook"; "alipay" -> "支付宝"; else -> "微信" }   // apple: pre-2.4 data only
+fun providerColor(p: String?) = when (p) { "apple" -> "#1d1d1f"; "qq" -> "#12b7f5"; "facebook" -> "#1877f2"; "alipay" -> "#1677ff"; else -> "#07c160" }
 /** The login cards you can make, in picker order. */
-val LOGIN_PROVIDERS = listOf("wechat", "qq", "facebook")
+val LOGIN_PROVIDERS = listOf("wechat", "qq", "facebook", "alipay")
 /** The login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card (mirrors app.js lgGroup). */
-fun loginGroupName(d: AtlasData) = if (d.identities.any { it.isFacebook }) "社交账号" else "微信 / QQ"
+fun loginGroupName(d: AtlasData) = if (d.identities.any { it.isFacebook || it.isAlipay }) "社交账号" else "微信 / QQ"
 /** A QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice. */
 fun autoBinds(d: AtlasData, provider: String?, value: String): List<String> {
   val v = value.trim(); val out = ArrayList<String>()
-  if ((provider == "qq" || provider == "facebook") && v.contains('@'))
+  if ((provider == "qq" || provider == "facebook" || provider == "alipay") && v.contains('@'))
     d.identities.firstOrNull { it.type == "email" && normEmail(it.value) == normEmail(v) }?.let { out += it.id }
-  if (provider == "facebook" && digitsy(v)) {
+  if ((provider == "facebook" || provider == "alipay") && digitsy(v)) {
     val n = normPhone(v)
     if (n.isNotEmpty()) d.identities.firstOrNull { it.type == "phone" && normPhone(it.value) == n }?.let { out += it.id }
   }
@@ -307,6 +311,7 @@ fun validLogin(provider: String?, value: String): Boolean {
     val d = v.filter { it != ' ' }
     return (d.length in 5..12 && d.all { it.isDigit() }) || Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)
   }
+  if (provider == "alipay") return if (v.contains('@')) Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v) else digitsy(v) && v.count { it.isDigit() } >= 5
   if (provider == "facebook") return !v.contains('@') || Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)
   if (provider != "apple") return true
   if (Regex("""^[^\s@]+@[^\s@]+\.[^\s@]+$""").matches(v)) return true
@@ -363,7 +368,25 @@ data class AtlasData(
    *  whose list changed last. Older builds drop both keys (their list is just the defaults). */
   val categories: List<String>? = null,
   @Serializable(with = MsSerializer::class) val categoriesAt: Double? = null,
+  /** 3.0 头像与昵称: the nickname and the built-in avatar ("e:<codepoint>", "" = first letter of the name),
+   *  synced like the category list (one value, one stamp, the side that changed it last wins). Omitted when
+   *  empty; profileAt alone means it was cleared. A photo never goes in here: it stays on its device. */
+  val profile: MeProfile? = null,
+  @Serializable(with = MsSerializer::class) val profileAt: Double? = null,
 )
+
+@Serializable
+data class MeProfile(val name: String? = null, val avatar: String? = null) {
+  val nameText: String get() = name?.trim().orEmpty()
+  /** only a built-in emoji is synced; anything else reads as "" (the first letter) */
+  val avatarId: String get() = avatar?.takeIf { it.startsWith("e:") && it.length > 2 }.orEmpty()
+  /** what goes in the file: null when there is nothing to say */
+  fun normalized(): MeProfile? {
+    val n = nameText.take(PROFILE_NAME_MAX); val a = avatarId
+    return if (n.isEmpty() && a.isEmpty()) null else MeProfile(n.ifEmpty { null }, a.ifEmpty { null })
+  }
+}
+const val PROFILE_NAME_MAX = 16
 
 val JSON = Json {
   ignoreUnknownKeys = true
@@ -385,12 +408,14 @@ private fun decodeLossy(text: String): AtlasData = runCatching { JSON.decodeFrom
     demo = (o["demo"] as? JsonPrimitive)?.content?.toBooleanStrictOrNull(),
     categories = (o["categories"] as? kotlinx.serialization.json.JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content },
     categoriesAt = (o["categoriesAt"] as? JsonPrimitive)?.content?.toDoubleOrNull(),
+    profile = runCatching { JSON.decodeFromJsonElement(MeProfile.serializer(), o["profile"]!!) }.getOrNull(),
+    profileAt = (o["profileAt"] as? JsonPrimitive)?.content?.toDoubleOrNull(),
   )
 }
 
 fun decodeAtlas(text: String): AtlasData {
   val d = decodeLossy(text)
-  return d.copy(identities = d.identities.map { i ->
+  return d.copy(profile = d.profile?.normalized(), identities = d.identities.map { i ->
     var x = i
     if (x.esim == false) x = x.copy(esim = null)
     if (x.apple == false) x = x.copy(apple = null)
@@ -647,8 +672,17 @@ object Merge {
     // both sides agree). Categories still used by an account but missing from it are shown at the end.
     val ca = a.categoriesAt ?: 0.0; val cb = b.categoriesAt ?: 0.0
     val w = if (ca > cb) a else if (cb > ca) b else if ((a.categories ?: emptyList()).joinToString("\n") >= (b.categories ?: emptyList()).joinToString("\n")) a else b
-    return AtlasData(identities = ids, accounts = accs, deleted = del.filterValues { it >= old }, categories = w.categories, categoriesAt = w.categoriesAt)
+    // 头像与昵称: the same rule (a side with no stamp, e.g. a file the web client rewrote, never wins over one with a stamp)
+    val p = profileWinner(a, b)
+    return AtlasData(identities = ids, accounts = accs, deleted = del.filterValues { it >= old }, categories = w.categories, categoriesAt = w.categoriesAt,
+      profile = p.profile?.normalized(), profileAt = p.profileAt)
+  }
+  fun profileText(p: MeProfile?): String = (p?.nameText ?: "") + "\n" + (p?.avatarId ?: "")
+  fun profileWinner(a: AtlasData, b: AtlasData): AtlasData {
+    val pa = a.profileAt ?: 0.0; val pb = b.profileAt ?: 0.0
+    return if (pa > pb) a else if (pb > pa) b else if (profileText(a.profile) >= profileText(b.profile)) a else b
   }
   /** Signature used to decide whether anything changed (order-sensitive like the iOS one). */
-  fun sig(d: AtlasData): String = encodeAtlas(AtlasData(d.identities, d.accounts, d.deleted.toSortedMap(), categories = d.categories, categoriesAt = d.categoriesAt))
+  fun sig(d: AtlasData): String = encodeAtlas(AtlasData(d.identities, d.accounts, d.deleted.toSortedMap(), categories = d.categories, categoriesAt = d.categoriesAt,
+    profile = d.profile?.normalized(), profileAt = d.profileAt))
 }

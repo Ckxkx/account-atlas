@@ -25,7 +25,8 @@ sealed class Route {
   data class EditIdentity(val id: String) : Route()
   data class EditAccount(val id: String) : Route()
   data class Picker(val preset: String?) : Route()
-  data object Settings : Route()
+  /** 3.0 头像与昵称 (Avatar.kt) */
+  data object Profile : Route()
   data object Share : Route()
   /** 分类管理 opened from the account form's 编辑分类… */
   data object Categories : Route()
@@ -168,6 +169,17 @@ object Store {
   fun putTheme(v: String) { theme = v; prefs.edit().putString("atlas.theme", v).apply() }
   private fun setKindPref(v: String) { kind = v; prefs.edit().putString("atlas.kind", v).apply() }
 
+  /** 3.0: a tab another part of the app wants shown (3 = 我的, e.g. from the 应用锁 tip); Shell takes it and clears it */
+  var tabRequest by mutableStateOf<Int?>(null)
+  /** 3.0 头像与昵称 (Avatar.kt): the synced part (nickname + built-in avatar) */
+  val profile: MeProfile get() = data.profile ?: MeProfile()
+  /** saves the nickname and the built-in avatar ("" = first letter) with a new stamp, so the other devices take it */
+  fun setProfile(name: String, avatar: String) {
+    val p = MeProfile(name, avatar).normalized()
+    if (p == data.profile?.normalized()) return
+    mutate(null, undo = false) { it.copy(profile = p, profileAt = nowMS()) }
+  }
+
   fun push(r: Route) { routes = routes + Entry(nextKey++, r) }
   fun pop() { routes = routes.dropLast(1) }
   fun popAll() { routes = emptyList() }
@@ -215,7 +227,8 @@ object Store {
     save()
     if (message != null) show(message, if (undo) "撤销" else null) { undo() }
   }
-  fun undo() { undoSnap?.let { data = it; save(); fixActive() } }
+  // 撤销 never takes back a 头像与昵称 change made since (that has its own stamp)
+  fun undo() { undoSnap?.let { data = it.copy(profile = data.profile, profileAt = data.profileAt); save(); fixActive() } }
 
   /** deletes entries with 撤销. Their saved passwords stay until the 撤销 can no longer happen, then go (unless the entry came back). */
   fun deleteAccounts(ids: List<String>, message: String = "已删除") {
@@ -292,7 +305,7 @@ object Store {
     sandbox = true
     undoSnap = null
     val sample = Identity(newID(), "email", "me@example.com", "示例邮箱", COLORS[0], demo = true)
-    data = AtlasData(identities = listOf(sample), categories = realSnap?.categories)
+    data = AtlasData(identities = listOf(sample), categories = realSnap?.categories, profile = realSnap?.profile, profileAt = realSnap?.profileAt)
     remember()
     setKind("email", sample.id)
   }
@@ -548,7 +561,7 @@ object Store {
   }
   fun importBackup(text: String): Boolean {
     val b = readBackup(text) ?: return false
-    saveRestorePoint("import")   // the data it replaces can always be brought back from 设置
+    saveRestorePoint("import")   // the data it replaces can always be brought back from 我的
     // a backup without a list (older versions) keeps the categories you have
     mutate("已导入 ${b.identities.size} 个身份和 ${b.accounts.size} 个网站") { it.copy(identities = b.identities, accounts = b.accounts, categories = b.categories ?: it.categories) }
     setKind(kind)
@@ -567,7 +580,7 @@ object Store {
     if (Demo.hasReal(data)) { show("已有自己的数据，不能载入示例"); return }
     saveRestorePoint("demo")
     val d = demo().let { s -> s.copy(accounts = s.accounts.map { it.copy(category = catOr(it.category)) }) }
-    mutate("已载入示例，可在「设置」里清除") { Demo.add(it, d) }
+    mutate("已载入示例，可在「我的」里清除") { Demo.add(it, d) }
     setKind("email")
   }
   fun clearDemo() {

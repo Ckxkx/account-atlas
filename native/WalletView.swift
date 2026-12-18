@@ -117,7 +117,6 @@ struct TopButtons: ToolbarContent {
           Button { store.route = .picker(store.active?.id) } label: { Label("添加网站或 App", systemImage: "square.grid.2x2") }
         } label: { Image(systemName: "plus").background(TourAnchor(id: "add")) }
       }
-      Button { store.route = .settings } label: { Image(systemName: "ellipsis") }
     }
   }
 }
@@ -187,7 +186,7 @@ struct AddCard: View {
     Button { store.route = .newIdentity(kind) } label: {
       VStack(spacing: 10) {
         Image(systemName: "plus").font(.system(size: 26, weight: .medium))
-        Text(kind == "login" ? (store.data.identities.contains(where: { $0.isFacebook }) ? "添加微信、QQ 或 Facebook" : "添加微信或 QQ") : store.data.identities.isEmpty ? "从一个邮箱或手机号开始" : (kind == "phone" ? "添加手机号" : "添加邮箱")).font(.system(size: 16, weight: .semibold))
+        Text(kind == "login" ? (store.data.identities.contains(where: { $0.isFacebook || $0.isAlipay }) ? "添加微信、QQ、Facebook 或支付宝" : "添加微信、QQ 或支付宝") : store.data.identities.isEmpty ? "从一个邮箱或手机号开始" : (kind == "phone" ? "添加手机号" : "添加邮箱")).font(.system(size: 16, weight: .semibold))
       }
       .foregroundStyle(.secondary)
       .frame(maxWidth: .infinity, maxHeight: .infinity)

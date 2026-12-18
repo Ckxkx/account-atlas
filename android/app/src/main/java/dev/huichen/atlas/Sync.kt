@@ -358,7 +358,7 @@ object Sync {
     if (!pwHinted) {
       pwHinted = true   // checked once per launch
       val n = PwVault.unsynced().size
-      if (n > 0) { Store.show("本机有 $n 个密码还没加入同步，去 设置 › 加密同步 里加入") }
+      if (n > 0) { Store.show("本机有 $n 个密码还没加入同步，去 我的 › 加密同步 里加入") }
     }
   }
   private fun readPw(c: SyncConf): Remote {

@@ -117,7 +117,7 @@ fun FormGroup(header: String? = null, footer: String? = null, clear: Boolean = f
 }
 
 @Composable
-fun Divider() { Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(pal.stroke)) }
+fun Divider(inset: Int = 16) { Box(Modifier.fillMaxWidth().padding(start = inset.dp).height(0.5.dp).background(pal.stroke)) }
 
 @Composable
 fun Field(value: String, onChange: (String) -> Unit, hint: String, kb: KeyboardType = KeyboardType.Text, lines: Int = 1, size: Float = 17f, weight: FontWeight = FontWeight.Normal, color: Color? = null, raw: Boolean = false) {
@@ -139,7 +139,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, onPick: (St
     Row(Modifier.fillMaxSize()) {
       options.forEach { (k, name) ->
         Box(Modifier.weight(1f).fillMaxSize().press(1f) { if (k != selected) { hap(TICK); onPick(k) } }, contentAlignment = Alignment.Center) {
-          T(name, if (options.size > 4) 13f else 14f, FontWeight.SemiBold, lines = 1)
+          T(name, if (options.size > 5) 12f else if (options.size > 4) 13f else 14f, FontWeight.SemiBold, lines = 1)
         }
       }
     }
@@ -152,7 +152,7 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, onPick: (St
 fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
   val hap = haptics()
   val all = Store.data.identities.filter { it.type in KINDS }
-  val rank = { i: Identity -> when { i.type == "email" -> 0; i.type == "phone" -> 1; i.isFacebook -> 4; i.isQQ -> 3; else -> 2 } }
+  val rank = { i: Identity -> when { i.type == "email" -> 0; i.type == "phone" -> 1; i.isAlipay -> 5; i.isFacebook -> 4; i.isQQ -> 3; else -> 2 } }
   val sorted = all.withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
   // 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to; unbound ones come last
   val under = sorted.filter { it.isLogin }.groupBy { l -> Store.bindsOf(l).firstOrNull()?.id }
@@ -190,7 +190,7 @@ fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
   list.forEachIndexed { k, i -> if (k > 0) Divider(); row(i, k == 0) }
   if (list.isNotEmpty()) Divider()
   Row(Modifier.fillMaxWidth().press(1f) { hap(TICK); creating = !creating }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-    T(if (list.isEmpty()) "新建身份（邮箱、手机号、微信、QQ 或 Facebook）" else "新建身份", 16f, FontWeight.Medium, pal.accent)
+    T(if (list.isEmpty()) "新建身份（邮箱、手机号、微信、QQ、Facebook 或支付宝）" else "新建身份", 16f, FontWeight.Medium, pal.accent)
   }
   if (creating) {
     val login = nKind in LOGIN_PROVIDERS
@@ -199,10 +199,10 @@ fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
     val err = if (nValue.isBlank()) null else idValueError(nKind, nValue)
     Divider()
     Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-      Segmented(listOf("email" to "邮箱", "phone" to "手机号", "wechat" to "微信", "qq" to "QQ", "facebook" to "Facebook"), nKind) { nKind = it; nVia = null }
+      Segmented(listOf("email" to "邮箱", "phone" to "手机号", "wechat" to "微信", "qq" to "QQ", "facebook" to "Facebook", "alipay" to "支付宝"), nKind) { nKind = it; nVia = null }
     }
-    Field(nValue, { nValue = it }, when (nKind) { "phone" -> "+86 138 0000 0000"; "wechat" -> "wxid 或自定义微信号"; "qq" -> "QQ 号或 QQ 邮箱"; "facebook" -> "用户名、ID、邮箱或手机号"; else -> "name@example.com" },
-      when (nKind) { "phone" -> KeyboardType.Phone; "email" -> KeyboardType.Email; "qq", "facebook" -> KeyboardType.Ascii; else -> KeyboardType.Text })
+    Field(nValue, { nValue = it }, when (nKind) { "phone" -> "+86 138 0000 0000"; "wechat" -> "wxid 或自定义微信号"; "qq" -> "QQ 号或 QQ 邮箱"; "facebook" -> "用户名、ID、邮箱或手机号"; "alipay" -> "支付宝绑定的手机号或邮箱"; else -> "name@example.com" },
+      when (nKind) { "phone" -> KeyboardType.Phone; "email" -> KeyboardType.Email; "qq", "facebook", "alipay" -> KeyboardType.Ascii; else -> KeyboardType.Text })
     if (hit != null) T("已经有这个身份了（${Store.title(hit)}），会直接选上它。", 13f, color = pal.secondary, modifier = Modifier.padding(horizontal = 16.dp))
     else if (err != null && nValue.length > 2) T(err, 13f, color = pal.secondary, modifier = Modifier.padding(horizontal = 16.dp))
     if (login && hit == null) {
@@ -285,6 +285,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
   val sample = when {
     login && provider == "qq" -> "10001"
     login && provider == "facebook" -> "atlas.fb"
+    login && provider == "alipay" -> "138 0000 0000"
     login -> "wxid_atlas"
     type == "email" -> "name@example.com"
     else -> "+86 138 0000 0000"
@@ -353,15 +354,16 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
             }
           }
         }
-        FormGroup(when { login && provider == "qq" -> "QQ 号"; login && provider == "facebook" -> "Facebook 账号"; login -> "微信号"; type == "email" -> "地址"; else -> "号码" },
+        FormGroup(when { login && provider == "qq" -> "QQ 号"; login && provider == "facebook" -> "Facebook 账号"; login && provider == "alipay" -> "支付宝账号"; login -> "微信号"; type == "email" -> "地址"; else -> "号码" },
           when { dup != null -> "已经有这个身份了（${Store.title(dup)}），不用重复添加。"; err != null && value.length > 2 -> err; else -> null }) {
           Field(value, { value = it }, when {
             login && provider == "qq" -> "QQ 号或 QQ 邮箱"
             login && provider == "facebook" -> "用户名、ID、邮箱或手机号"
+            login && provider == "alipay" -> "支付宝绑定的手机号或邮箱"
             login -> "wxid 或自定义微信号"
             type == "email" -> "name@example.com"
             else -> "+86 138 0000 0000"
-          }, if (login && (provider == "qq" || provider == "facebook")) KeyboardType.Ascii else if (login) KeyboardType.Text else if (type == "email") KeyboardType.Email else KeyboardType.Phone)
+          }, if (login && (provider == "qq" || provider == "facebook" || provider == "alipay")) KeyboardType.Ascii else if (login) KeyboardType.Text else if (type == "email") KeyboardType.Email else KeyboardType.Phone)
           Divider()
           Field(label, { label = it }, "标签：主力、小号、工作…")
         }

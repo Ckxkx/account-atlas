@@ -175,7 +175,7 @@ object AppLock {
   fun setRelock(sec: Int) { relockSec = sec; prefs.edit().putInt("atlas.lockAfter", sec).apply() }
 
   /** One plain line, once ever: with 3+ of their own identities / apps and the lock off, suggest it.
-   *  Tapping it opens 设置. No address, number or name in it. Returns true when it was shown. */
+   *  Tapping it opens 我的. No address, number or name in it. Returns true when it was shown. */
   fun maybeTip(ctx: Context): Boolean {
     if (enabled || prefs.getBoolean("atlas.lockTip", false) || Store.firstRun || Store.recovered || Store.sandbox || Tour.on) return false
     val d = Store.data
@@ -183,7 +183,7 @@ object AppLock {
     val n = d.identities.count { it.id !in demo } + d.accounts.count { it.id !in demo }
     if (n < 3 || !available(ctx)) return false
     prefs.edit().putBoolean("atlas.lockTip", true).apply()
-    Store.tip("建议开启应用锁，保护你的账号信息") { Store.popAll(); Store.push(Route.Settings) }
+    Store.tip("建议开启应用锁，保护你的账号信息") { Store.popAll(); Store.tabRequest = 3 }
     return true
   }
 }

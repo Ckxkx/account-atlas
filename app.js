@@ -34,18 +34,20 @@
     wechat: { name: '微信', color: '#07c160', field: '微信号', ph: 'wxid 或自定义微信号' },
     qq: { name: 'QQ', color: '#12b7f5', field: 'QQ 号', ph: 'QQ 号或 QQ 邮箱' },
     facebook: { name: 'Facebook', color: '#1877f2', field: 'Facebook 账号', ph: '用户名、ID、邮箱或手机号' },
+    alipay: { name: '支付宝', color: '#1677ff', field: '支付宝账号', ph: '支付宝绑定的手机号或邮箱' },
     apple: { name: 'Apple 账户', short: 'Apple', color: '#1d1d1f', field: 'Apple ID', ph: 'name@icloud.com 或手机号' },
   };
   SKINS['#07c160'] = ['微信绿', '#7ee8a2 0%, #07c160 46%, #05785a 100%'];
   SKINS['#12b7f5'] = ['QQ 蓝', '#8fe3ff 0%, #12b7f5 46%, #0a6fb8 100%'];
   SKINS['#1877f2'] = ['Facebook 蓝', '#8ab8ff 0%, #1877f2 46%, #0b4fb0 100%'];
+  SKINS['#1677ff'] = ['支付宝蓝', '#7fb6ff 0%, #1677ff 46%, #0a4fc4 100%'];
   SKINS['#1d1d1f'] = ['石墨', '#c9ccd3 0%, #6e7079 34%, #2c2c30 68%, #111113 100%'];
   const KINDS = ['email', 'phone', 'login'];
   // the login cards you can make (微信, QQ, Facebook); anything else that is a login reads as 微信 (as before)
-  const LOGIN_PROVS = ['wechat', 'qq', 'facebook'];
-  const provOf = i => i.provider === 'apple' || i.provider === 'qq' || i.provider === 'facebook' ? i.provider : 'wechat';
+  const LOGIN_PROVS = ['wechat', 'qq', 'facebook', 'alipay'];
+  const provOf = i => i.provider === 'apple' || i.provider === 'qq' || i.provider === 'facebook' || i.provider === 'alipay' ? i.provider : 'wechat';
   // the login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card
-  const lgGroup = () => state.identities.some(i => i.type === 'login' && i.provider === 'facebook') ? '社交账号' : '微信 / QQ';
+  const lgGroup = () => state.identities.some(i => i.type === 'login' && (i.provider === 'facebook' || i.provider === 'alipay')) ? '社交账号' : '微信 / QQ';
   // a Facebook value that is a phone number or numeric ID (digits, spaces, + - ( ))
   const digitsy = v => /^[+\d\s()-]+$/.test(String(v || '').trim()) && /\d/.test(String(v || ''));
   const typeName = i => i.type === 'login' ? LOGIN[provOf(i)].name : i.type === 'phone' ? '手机号' : '邮箱';
@@ -317,6 +319,7 @@
     if (i.type === 'phone') { const d = normPhone(v); return d ? 'p:' + d : null; }
     if (i.type === 'login' && i.provider !== 'apple') {
       if (i.provider === 'qq') return 'q:' + (v.includes('@') ? normEmail(v) : v.replace(/\D/g, ''));
+      if (i.provider === 'alipay') return 'z:' + (v.includes('@') ? normEmail(v) : normPhone(v));
       if (i.provider === 'facebook') return 'f:' + (v.includes('@') ? normEmail(v) : digitsy(v) ? normPhone(v) : v.toLowerCase());
       return 'w:' + v.toLowerCase();
     }
@@ -376,6 +379,7 @@
     if (k === 'email') return isMail(v) ? '' : '邮箱地址格式不对';
     if (k === 'phone') return v.replace(/\D/g, '').length >= 5 ? '' : '手机号至少要 5 位数字';
     if (k === 'qq') return /^\d{5,12}$/.test(v.replace(/\s/g, '')) || isMail(v) ? '' : 'QQ 号是 5 到 12 位数字，或填 QQ 邮箱';
+    if (k === 'alipay') return !v ? '填一下支付宝账号（手机号或邮箱）' : (v.includes('@') ? isMail(v) : digitsy(v) && v.replace(/\D/g, '').length >= 5) ? '' : '支付宝账号是手机号或邮箱';
     if (k === 'facebook') return !v ? '填一下 Facebook 用户名、ID、邮箱或手机号' : v.includes('@') && !isMail(v) ? '邮箱地址格式不对' : '';
     return v ? '' : '填一下微信号';
   }
@@ -389,8 +393,8 @@
   // a QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice
   function autoBinds(provider, value) {
     const v = String(value || '').trim(), out = [];
-    if ((provider === 'qq' || provider === 'facebook') && v.includes('@')) { const m = state.identities.find(x => x.type === 'email' && normEmail(x.value) === normEmail(v)); if (m) out.push(m.id); }
-    if (provider === 'facebook' && digitsy(v)) { const d = normPhone(v), m = d && state.identities.find(x => x.type === 'phone' && normPhone(x.value) === d); if (m) out.push(m.id); }
+    if ((provider === 'qq' || provider === 'facebook' || provider === 'alipay') && v.includes('@')) { const m = state.identities.find(x => x.type === 'email' && normEmail(x.value) === normEmail(v)); if (m) out.push(m.id); }
+    if ((provider === 'facebook' || provider === 'alipay') && digitsy(v)) { const d = normPhone(v), m = d && state.identities.find(x => x.type === 'phone' && normPhone(x.value) === d); if (m) out.push(m.id); }
     return out;
   }
   const appleTag = i => i.apple === true && i.type !== 'login' ? `<span class="apple-tag">${ICON.apple}Apple ID</span>` : '';
@@ -459,6 +463,7 @@
     login: '<svg viewBox="0 0 24 24"><circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v2"/></svg>',
     wechat: '<svg viewBox="0 0 24 24"><path d="M9.5 4C5.4 4 2.5 6.6 2.5 9.8c0 1.8 1 3.4 2.5 4.5l-.6 2.2 2.6-1.4c.8.2 1.6.3 2.5.3h.4"/><path d="M15.3 9.3c-3.4 0-6.1 2.3-6.1 5.1s2.7 5.1 6.1 5.1c.7 0 1.4-.1 2-.3l2.2 1.2-.5-1.9c1.5-.9 2.4-2.4 2.4-4.1 0-2.8-2.7-5.1-6.1-5.1Z"/><circle class="f" cx="7" cy="8.6" r=".9"/><circle class="f" cx="11.4" cy="8.6" r=".9"/><circle class="f" cx="13.4" cy="13.8" r=".8"/><circle class="f" cx="17.2" cy="13.8" r=".8"/></svg>',
     qq: '<svg viewBox="0 0 24 24"><path d="M12 2.8c-3.3 0-5.6 2.6-5.6 6 0 .8.1 1.5.3 2.1-1.1 1.4-2.2 3.3-2.2 5 0 .9.4 1.3 1 .9.5-.3 1-.9 1.3-1.5.3 1.2 1 2.3 1.8 3.1-1 .4-1.9 1-1.9 1.6 0 .8 1.6 1.2 3.4 1.2 1.1 0 2-.2 2.6-.5h.6c.6.3 1.5.5 2.6.5 1.8 0 3.4-.4 3.4-1.2 0-.6-.9-1.2-1.9-1.6.8-.8 1.5-1.9 1.8-3.1.3.6.8 1.2 1.3 1.5.6.4 1 0 1-.9 0-1.7-1.1-3.6-2.2-5 .2-.6.3-1.3.3-2.1 0-3.4-2.3-6-5.6-6Z"/><circle class="f" cx="10" cy="8.2" r=".9"/><circle class="f" cx="14" cy="8.2" r=".9"/><path d="M8.6 11.6c2.2 1 4.6 1 6.8 0"/></svg>',
+    alipay: '<svg viewBox="0 0 24 24"><text class="f" x="12" y="18.2" text-anchor="middle" font-size="17" font-weight="800" stroke="none">支</text></svg>',
     facebook: '<svg viewBox="0 0 24 24"><path class="f" d="M13.6 21.5v-8.1h2.7l.4-3.2h-3.1V8.2c0-.9.3-1.6 1.6-1.6h1.7V3.8c-.3 0-1.3-.1-2.5-.1-2.5 0-4.1 1.5-4.1 4.2v2.3H7.5v3.2h2.8v8.1h3.3Z"/></svg>',
     apple: '<svg viewBox="0 0 24 24"><path class="f" d="M16.4 12.6c0-2.4 2-3.6 2.1-3.7-1.1-1.7-2.9-1.9-3.5-1.9-1.5-.2-2.9.9-3.7.9-.8 0-1.9-.9-3.2-.8-1.6 0-3.2 1-4 2.5-1.7 3-.4 7.4 1.2 9.8.8 1.2 1.8 2.5 3 2.4 1.2 0 1.7-.8 3.1-.8 1.5 0 1.9.8 3.2.8 1.3 0 2.1-1.2 2.9-2.4.9-1.4 1.3-2.7 1.3-2.8-.1 0-2.4-.9-2.4-4ZM14 5.3c.7-.8 1.1-1.9 1-3-.9 0-2.1.6-2.8 1.4-.6.7-1.2 1.8-1 2.9 1.1.1 2.1-.5 2.8-1.3Z"/></svg>',
   };
@@ -647,7 +652,7 @@
 
   function renderWallet() {
     const w = $('#wallet');
-    const d = deck(), word = { email: '邮箱', phone: '手机号', login: lgGroup() === '微信 / QQ' ? '微信或 QQ' : '微信、QQ 或 Facebook' }[ui.kind];
+    const d = deck(), word = { email: '邮箱', phone: '手机号', login: lgGroup() === '微信 / QQ' ? '微信、QQ 或支付宝' : '微信、QQ、Facebook 或支付宝' }[ui.kind];
     renderSeg();
     w.innerHTML = d.map(i => walletCard(i)).join('') +
       (state.identities.length ? `<button class="wcard ghost ${ui.kind === 'phone' ? 'sim' : ''}" data-new="identity" data-type="${ui.kind}"><div>${ICON.plus}添加${word}</div></button>`
@@ -1018,7 +1023,7 @@
         ${i.notes ? `<div class="sec-title">备注</div><div class="notes">${esc(i.notes)}</div>` : ''}
         ${lg && binds.length ? `<div class="sec-title">${binds.length > 1 ? `绑定的 ${binds.length} 个手机号 / 邮箱` : '绑定'}</div><div class="group">${binds.map(v => idCell(v, `${typeName(v)} ${ttl(v)}`)).join('')}</div>` : ''}
         ${!lg ? `<div class="sec-title">绑定了这个号的${lgGroup()}</div><div class="group">${bound.map(b => idCell(b, `${LOGIN[provOf(b)].name} ${display(b)}`)).join('')}
-          <button class="cell" data-new-bound="${i.id}"><span class="icon" style="background:rgba(127,127,127,.14);color:var(--tint)">${ICON.plus}</span><span class="cell-main"><span class="cell-title tint">添加绑定的 QQ / 微信 / Facebook</span><span class="cell-sub">自动绑定到这个${i.type === 'phone' ? '手机号' : '邮箱'}，不用再填一遍</span></span></button></div>` : ''}
+          <button class="cell" data-new-bound="${i.id}"><span class="icon" style="background:rgba(127,127,127,.14);color:var(--tint)">${ICON.plus}</span><span class="cell-main"><span class="cell-title tint">添加绑定的 QQ / 微信 / Facebook / 支付宝</span><span class="cell-sub">自动绑定到这个${i.type === 'phone' ? '手机号' : '邮箱'}，不用再填一遍</span></span></button></div>` : ''}
         <div class="sec-title">${lg ? `用它登录的 ${accs.length} 个网站与 App` : `用它注册或绑定的 ${accs.length} 个网站与 App`}</div>
         <div class="cat-list" style="padding:0">${accs.map(a => reel(a)).join('')}
           <button class="reel" data-new="account" data-preset="${i.id}" style="color:var(--tint)"><span class="icon" style="background:rgba(255,255,255,.08);color:var(--tint)">${ICON.plus}</span><span class="reel-main"><span class="reel-title" style="font-weight:500">添加网站或 App</span></span></button>
@@ -1071,7 +1076,7 @@
         `<button class="check-cell ${carPick === v ? 'on' : ''}" data-car="${v}"><i style="background:var(--tertiary)"></i><span class="cell-main"><span class="cell-title">${esc(t)}</span>${sub ? `<span class="cell-sub">${esc(sub)}</span>` : ''}</span>${ICON.tick}</button>`).join(''); };
     const PH = { email: ['地址', 'name@example.com', 'email'], phone: ['号码', '+86 138 0000 0000', 'tel'] };
     const ph = () => type === 'login' ? [LOGIN[provider].field, LOGIN[provider].ph, 'text'] : PH[type];
-    const palette = () => { const p = type === 'login' ? [LOGIN.wechat.color, LOGIN.qq.color, LOGIN.facebook.color, ...COLORS] : [...COLORS]; if (!p.includes(color)) p.unshift(color); return p; };
+    const palette = () => { const p = type === 'login' ? [LOGIN.wechat.color, LOGIN.qq.color, LOGIN.facebook.color, LOGIN.alipay.color, ...COLORS] : [...COLORS]; if (!p.includes(color)) p.unshift(color); return p; };
     const colorsHtml = () => palette().map(c => `<button class="color ${c === color ? 'active' : ''}" style="--c:${c};--g:${skin(c)}" data-c="${c}" aria-label="${SKINS[c] ? SKINS[c][0] : c}"><span>${SKINS[c] ? SKINS[c][0] : ''}</span></button>`).join('');
     const bgsHtml = () => `<button class="bgpick ${!bg && !pic && !picKeep ? 'active' : ''}" data-bg=""><span>无</span></button>` +
       (picKeep ? `<button class="bgpick active" data-bg="pic"><span>其他设备上的图片</span></button>` : '') +
@@ -1087,7 +1092,7 @@
       <div class="sheet-body form">
         <div class="preview" id="preview"></div>
         <div class="seg-inline three" id="typeSeg" style="--k:${KINDS.indexOf(type)}"><span class="thumb"></span><button data-v="email">邮箱</button><button data-v="phone">手机号</button><button data-v="login">社交账号</button></div>
-        <div id="provBox" ${type === 'login' ? '' : 'hidden'}><div class="prov-pills" id="provPills"><button data-p="wechat" class="${provider === 'wechat' ? 'on' : ''}">${ICON.wechat}微信</button><button data-p="qq" class="${provider === 'qq' ? 'on' : ''}">${ICON.qq}QQ</button><button data-p="facebook" class="${provider === 'facebook' ? 'on' : ''}">${ICON.facebook}Facebook</button></div></div>
+        <div id="provBox" ${type === 'login' ? '' : 'hidden'}><div class="prov-pills" id="provPills"><button data-p="wechat" class="${provider === 'wechat' ? 'on' : ''}">${ICON.wechat}微信</button><button data-p="qq" class="${provider === 'qq' ? 'on' : ''}">${ICON.qq}QQ</button><button data-p="facebook" class="${provider === 'facebook' ? 'on' : ''}">${ICON.facebook}Facebook</button><button data-p="alipay" class="${provider === 'alipay' ? 'on' : ''}">${ICON.alipay}支付宝</button></div></div>
         <div class="group" style="margin-top:16px">
           <div class="field" id="valueField"><label id="valueLabel">${l0}</label><input id="fValue" value="${esc(i.value)}" inputmode="${m0}" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="${p0}"></div>
           <div class="field"><label>标签</label><input id="fLabel" value="${esc(i.label)}" placeholder="主力、小号、工作…"></div>
@@ -1270,7 +1275,7 @@
   }
 
   // 怎么登录 / 用哪个身份: every email, phone, 微信 and QQ in one list (Apple IDs badged), and 新建 only when none fits
-  const pickRank = i => i.type === 'email' ? 0 : i.type === 'phone' ? 1 : provOf(i) === 'facebook' ? 4 : provOf(i) === 'qq' ? 3 : 2;
+  const pickRank = i => i.type === 'email' ? 0 : i.type === 'phone' ? 1 : provOf(i) === 'alipay' ? 5 : provOf(i) === 'facebook' ? 4 : provOf(i) === 'qq' ? 3 : 2;
   function idPicksHtml(sel) {
     // 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to: "QQ •••45 · 绑定 尾号 7553"
     const cell = i => { const lg = i.type === 'login', bt = lg ? bindTag(i) : '';
@@ -1280,9 +1285,9 @@
     for (const i of sorted.filter(x => x.type === 'login')) { const b = viaOf(i); if (b) { if (!under.has(b.id)) under.set(b.id, []); under.get(b.id).push(i); } else loose.push(i); }
     const list = sorted.filter(i => i.type !== 'login').flatMap(i => [i, ...(under.get(i.id) || [])]).concat(loose);
     return `<div class="sec-title">怎么登录 / 用哪个身份</div><div class="group id-picks" id="idPicks">${list.map(cell).join('')}
-        <button class="check-cell" id="newIdBtn"><i style="background:var(--tint)"></i><span class="cell-main"><span class="cell-title" style="color:var(--tint)">新建身份</span><span class="cell-sub">${list.length ? '上面都不是，再新建一个邮箱、手机号、微信、QQ 或 Facebook' : '先建一个邮箱、手机号、微信、QQ 或 Facebook'}</span></span></button></div>
+        <button class="check-cell" id="newIdBtn"><i style="background:var(--tint)"></i><span class="cell-main"><span class="cell-title" style="color:var(--tint)">新建身份</span><span class="cell-sub">${list.length ? '上面都不是，再新建一个邮箱、手机号、微信、QQ、Facebook 或支付宝' : '先建一个邮箱、手机号、微信、QQ、Facebook 或支付宝'}</span></span></button></div>
       <div id="newIdBox" hidden>
-        <div class="prov-pills" id="nType"><button data-v="email">${ICON.email}邮箱</button><button data-v="phone">${ICON.phone}手机号</button><button data-v="wechat">${ICON.wechat}微信</button><button data-v="qq">${ICON.qq}QQ</button><button data-v="facebook">${ICON.facebook}Facebook</button></div>
+        <div class="prov-pills" id="nType"><button data-v="email">${ICON.email}邮箱</button><button data-v="phone">${ICON.phone}手机号</button><button data-v="wechat">${ICON.wechat}微信</button><button data-v="qq">${ICON.qq}QQ</button><button data-v="facebook">${ICON.facebook}Facebook</button><button data-v="alipay">${ICON.alipay}支付宝</button></div>
         <div class="group" style="margin-top:10px"><div class="field"><input id="nValue" autocapitalize="off" autocorrect="off" spellcheck="false"></div></div>
         <div id="nViaBox" hidden><div class="sec-title">绑定的手机号/邮箱（从已有的里选）</div><div class="group" id="nVia"></div></div>
         <button class="btn-filled" id="nMake" style="width:100%;margin-top:12px">添加并选上</button>
@@ -1292,7 +1297,7 @@
     $$('#idPicks .check-cell[data-id]').forEach(b => b.onclick = () => { const id = b.dataset.id; sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on'); });
     const btn = $('#newIdBtn'); if (!btn) return;
     let nt = 'email', nvia = '';
-    const PHN = { email: ['name@example.com', 'email'], phone: ['+86 138 0000 0000', 'tel'], wechat: ['微信号（wxid 或自定义）', 'text'], qq: ['QQ 号或 QQ 邮箱', 'text'], facebook: ['Facebook 用户名、ID、邮箱或手机号', 'text'] };
+    const PHN = { email: ['name@example.com', 'email'], phone: ['+86 138 0000 0000', 'tel'], wechat: ['微信号（wxid 或自定义）', 'text'], qq: ['QQ 号或 QQ 邮箱', 'text'], facebook: ['Facebook 用户名、ID、邮箱或手机号', 'text'], alipay: ['支付宝绑定的手机号或邮箱', 'text'] };
     const paint = () => {
       $$('#nType button').forEach(b => b.classList.toggle('on', b.dataset.v === nt));
       const f = $('#nValue'); f.placeholder = PHN[nt][0]; f.inputMode = PHN[nt][1];
@@ -2085,6 +2090,7 @@
       if (d.act === 'demo') askDemo();
       if (d.act === 'tour') Tour.start(false);
       if (d.act === 'share') shareSheet();
+      if (d.act === 'year') openYearReport();
       if (d.act === 'restore') { const r = readRestore(); if (r) confirmSheet(RESTORE_TITLE[r.why] || '恢复数据', '会把数据换回那时的样子。现在的数据也会先存一份，可以再换回来。', '恢复', restoreData, false); }
       if (d.act === 'demoClear') clearDemo();
       if (d.act === 'wipe') confirmSheet('清空全部数据？', Sync.on ? '所有邮箱、手机号和网站记录都会删除，开了同步的其他设备也会一起清空。建议先导出备份。' : '所有邮箱、手机号和网站记录都会从这台设备上删除。建议先导出备份。', '清空全部数据', () => { saveRestorePoint('wipe'); snap(); state.identities = []; state.accounts = []; save(); render(); undoToast('已清空，可在「更多」里恢复'); });
@@ -2751,6 +2757,189 @@
     }, 0);
   }
 
+  // ---------- 星图年报 (docs/year-report.md): mirrors YearReportModel.kt / YearReport.swift ----------
+  const YR_KW = { '社交': ['社交恒星', '朋友在哪，你的账号就亮在哪'], '购物': ['剁手星云', '购物车是你的第二故乡'], '支付金融': ['理财星座', '每一笔都记得清清楚楚'],
+    '开发': ['代码行星', 'commit 之外，账号也井井有条'], 'AI': ['AI 探路者', '新模型一出，你总是第一批'], '娱乐': ['追剧星球', '片单比账号还长'],
+    '游戏': ['游戏宇宙', '每个区服都有你的名字'], '出行': ['漫游彗星', '车票机票酒店，一路都在'], '生活': ['生活家', '吃喝玩乐，一个不落'],
+    '工具': ['效率卫星', '好用的工具，你都收着'], '加密': ['链上旅人', '钱包和交易所都有你的足迹'] };
+  const yrDefaultYear = (d = new Date()) => d.getMonth() === 0 ? d.getFullYear() - 1 : d.getFullYear();
+  const yrDay = t => { const d = new Date(t); return new Date(d.getFullYear(), d.getMonth(), d.getDate()); };
+  const yrKey = d => `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  function yrKeyword(cats, added) {
+    const many = ['多面星图', '哪一类都有一点，哪一类都不偏'];
+    if (!added) return ['安静的一年', '星图没怎么变，也是一种从容'];
+    const top = cats[0]; if (!top) return many;
+    if (cats.length >= 3 && top[1] === cats[1][1]) return many;
+    if (top[0] === '其他') return many;
+    return YR_KW[top[0]] || [`${top[0]}星人`, `这一年，「${top[0]}」最常出现在你的星图里`];
+  }
+  function yearReport(d, year, today = new Date()) {
+    const accs = d.accounts.filter(a => !isDemo(a)), ids = d.identities.filter(i => !isDemo(i));
+    const inYear = accs.filter(a => new Date(a.createdAt || 0).getFullYear() === year).sort((a, b) => a.createdAt - b.createdAt);
+    const end = today.getFullYear() > year ? new Date(year, 11, 31) : yrDay(today);
+    const firstEver = accs.reduce((m, a) => !m || a.createdAt < m.createdAt ? a : m, null);
+    const together = firstEver ? Math.max(0, Math.round((end - yrDay(firstEver.createdAt)) / DAY)) : 0;
+    const known = new Set(ids.map(i => i.id));
+    const ranked = ids.map((i, k) => ({ id: i.id, k, yearCount: inYear.filter(a => a.identityIds.includes(i.id)).length, total: accs.filter(a => a.identityIds.includes(i.id)).length }))
+      .filter(x => x.total > 0).sort((a, b) => b.yearCount - a.yearCount || b.total - a.total || a.k - b.k);
+    const used = new Set(inYear.flatMap(a => a.identityIds).filter(x => known.has(x))).size;
+    const months = Array(12).fill(0); inYear.forEach(a => months[new Date(a.createdAt).getMonth()]++);
+    const mx = Math.max(...months), busiestMonth = mx > 0 ? months.indexOf(mx) + 1 : null;
+    const byDay = new Map(); inYear.forEach(a => { const k = yrKey(yrDay(a.createdAt)); if (!byDay.has(k)) byDay.set(k, { date: yrDay(a.createdAt), list: [] }); byDay.get(k).list.push(a); });
+    const days = [...byDay.values()].sort((a, b) => a.date - b.date);
+    const bd = [...days].sort((a, b) => b.list.length - a.list.length || a.date - b.date)[0];
+    let streak = 0, run = 0, prev = null;
+    for (const x of days) { run = prev && yrKey(new Date(prev.getFullYear(), prev.getMonth(), prev.getDate() + 1)) === yrKey(x.date) ? run + 1 : 1; streak = Math.max(streak, run); prev = x.date; }
+    const lateKey = a => { const t = new Date(a.createdAt); return ((t.getHours() + 2) % 24) * 60 + t.getMinutes(); };
+    const late = inYear.filter(a => { const h = new Date(a.createdAt).getHours(); return h >= 22 || h < 5; }).reduce((m, a) => !m || lateKey(a) > lateKey(m) ? a : m, null);
+    const order = catList(d);
+    const cats = Object.entries(inYear.reduce((m, a) => (m[a.category] = (m[a.category] || 0) + 1, m), {}))
+      .sort((a, b) => b[1] - a[1] || (order.indexOf(a[0]) + 1 || 1e9) - (order.indexOf(b[0]) + 1 || 1e9));
+    const [keyword, keywordLine] = yrKeyword(cats, inYear.length);
+    const heavyC = ranked.reduce((m, x) => !m || x.total > m.total ? x : m, null), heavy = heavyC && heavyC.total >= 8 ? heavyC : null;
+    return { year, added: inYear.length, total: accs.length, identitiesUsed: used, firstEver, daysTogether: together, firstOfYear: inYear[0] || null,
+      lastOfYear: inYear[inYear.length - 1] || null, topIdentities: ranked.slice(0, 5), months, busiestMonth,
+      busiestDay: bd ? { date: bd.date, count: bd.list.length, names: bd.list.slice(0, 3).map(a => a.name) } : null, streak, lateNight: late, cats, keyword, keywordLine, heavy, inYear };
+  }
+  const yrYmd = t => { const d = new Date(t); return `${d.getFullYear()}.${d.getMonth() + 1}.${d.getDate()}`; };
+  const yrMd = t => { const d = new Date(t); return `${d.getMonth() + 1} 月 ${d.getDate()} 日`; };
+  const yrHm = t => { const d = new Date(t); return `${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  function yrPages(r) {
+    const P = [], K = s => `<div class="yr-k">${esc(s)}</div>`, H = s => `<h2 class="yr-h">${esc(s).replace(/\n/g, '<br>')}</h2>`, B = s => `<p class="yr-b">${esc(s)}</p>`;
+    const big = (n, u) => `<div class="yr-big"><span class="yr-st" data-t="${esc(n)}">${esc(n)}</span><b>${esc(u)}</b></div>`;
+    const mini = i => idIcon(i);
+    P.push(['#07071c', '#2d1260', `<div class="yr-sp"></div><div class="yr-cover">回顾我的</div><div class="yr-st yr-rot" data-t="${r.year}">${r.year}</div><div class="yr-cover">账号星图</div>${B('这一年你在哪些地方留下了账号，用了哪些身份，都在这几页里。只用这个浏览器里的数据，不上传。')}<div class="yr-sp2"></div>`]);
+    if (!r.total) { P.push(['#0b1a3a', '#1f1b78', `<div class="yr-sp"></div>${H('星图还空着')}${B('添加第一个邮箱或手机号，再记下它注册过的 App，明年这里就有你的故事了。')}<div class="yr-sp2"></div>`]); return P; }
+    P.push(['#0a3cff', '#3b1fb8', K('这一年') + H('你在星图里\n新点亮了') + big(r.added, '个网站与 App') +
+      B(r.added ? `它们挂在 ${r.identitiesUsed} 个身份下面。到现在，你的星图一共有 ${r.total} 颗星。` : `今年没有新账号，星图稳稳当当。现在一共记着 ${r.total} 个。`)]);
+    if (r.firstEver) {
+      const it = [[yrYmd(r.firstEver.createdAt), `你记下了第一个账号「${r.firstEver.name}」`, `至今已经 ${r.daysTogether} 天`]];
+      if (r.firstOfYear && r.firstOfYear.id !== r.firstEver.id) it.push([yrYmd(r.firstOfYear.createdAt), `${r.year} 年的第一颗星：「${r.firstOfYear.name}」`]);
+      if (r.lastOfYear && r.lastOfYear.id !== r.firstOfYear?.id && r.lastOfYear.id !== r.firstEver.id) it.push([yrYmd(r.lastOfYear.createdAt), `最近一次，你添加了「${r.lastOfYear.name}」`]);
+      P.push(['#1a1060', '#b0306a', H('你和星图的\n时间线') + `<div class="yr-tl">${it.map(([d, t, s]) => `<div class="yr-ti"><i></i><div><b>${esc(d)}</b><span>${esc(t)}</span>${s ? `<small>${esc(s)}</small>` : ''}</div></div>`).join('')}</div>`]);
+    }
+    const tops = r.topIdentities.map(x => [x, idById(x.id)]).filter(x => x[1]);
+    if (tops.length) {
+      const [x, i] = tops[0];
+      P.push(['#1c0a2e', '#a8401c', K('年度主力身份') + H(r.added ? '这一年\n最常出场的是它' : '撑起星图的\n是它') +
+        `<div class="yr-top">${mini(i)}<div><div><em>#1</em><u>${esc(typeName(i))}</u></div><b>${esc(ttl(i))}</b><small>${x.yearCount ? `今年 +${x.yearCount} · 一共 ${x.total} 个 App` : `一共 ${x.total} 个 App`}</small></div></div>` +
+        tops.slice(1).map(([y, j], k) => `<div class="yr-rk"><em>#${k + 2}</em>${mini(j)}<span>${esc(ttl(j))}</span><b>${y.yearCount ? '+' + y.yearCount : y.total}</b></div>`).join('')]);
+    }
+    if (r.added) {
+      const mx = Math.max(1, ...r.months), d = r.busiestDay;
+      P.push(['#002b3d', '#008f88', K('最忙的时候') + H(`${r.busiestMonth} 月\n你最勤快`) +
+        `<div class="yr-bars">${r.months.map((v, k) => `<div class="${k + 1 === r.busiestMonth ? 'hi' : ''}">${v && k + 1 === r.busiestMonth ? `<small>${v}</small>` : ''}<i style="--h:${6 + 130 * v / mx}px;--d:${k * 40}ms;opacity:${v ? 1 : .4}"></i><span>${k + 1}</span></div>`).join('')}</div>` +
+        (d && d.count >= 2 ? B(`${yrMd(d.date)}那天，你一口气加了 ${d.count} 个：${d.names.join('、')}${d.count > d.names.length ? ' 等' : ''}`) : '')]);
+    }
+    if (r.streak >= 2 || r.lateNight) {
+      let h = K('一些小事');
+      if (r.lateNight) h += H(`最晚的一次\n是 ${yrHm(r.lateNight.createdAt)}`) + B(`${yrMd(r.lateNight.createdAt)}深夜，你还在记「${r.lateNight.name}」。早点睡呀。`) + '<div style="height:34px"></div>';
+      if (r.streak >= 2) h += big(r.streak, '天连续添加') + B('这是你今年最长的一段连续记录。');
+      P.push(['#05051a', '#232070', h]);
+    }
+    if (r.added) P.push(['#ff7a00', '#e0245e', K('年度关键词') + `<div class="yr-kw">${esc(r.keyword)}</div>` + B(r.keywordLine) +
+      `<div class="yr-cats">${r.cats.slice(0, 5).map(([n, c]) => { const f = c / r.added; return `<div><p><span>${esc(n)}</span><small>${c} 个 · ${Math.floor(f * 100)}%</small></p><i><b style="width:${Math.max(3, f * 100)}%"></b></i></div>`; }).join('')}</div>`]);
+    const hv = r.heavy && idById(r.heavy.id);
+    if (hv) P.push(['#062a20', '#138a4a', K('星图体检') + H(`${r.heavy.total} 个 App\n都靠这一个${typeName(hv)}`) +
+      B(`「${ttl(hv)}」是你的顶梁柱。记得给它开两步验证，换手机号或者忘记密码时，这一串都会受影响。`)]);
+    P.push(['#0c0c14', '#2a1a4a', K(`我的 ${r.year}`) + `<div class="yr-sum"><img id="yrImg" alt="星图年报"></div>`, true]);
+    return P;
+  }
+  async function drawYearCard(r) {
+    const W = 320, S = 3, top = r.topIdentities.map(x => idById(x.id)).find(Boolean);
+    const recent = [...r.inYear].sort((a, b) => b.createdAt - a.createdAt).slice(0, 7);
+    const lines = [top && `主力身份 · ${typeName(top)} ${ttl(top)}`, r.busiestMonth && `最勤快的月份 · ${r.busiestMonth} 月`, r.cats[0] && `最常记的分类 · ${r.cats[0][0]}`].filter(Boolean);
+    const H = 22 + 30 + 18 + 16 + 42 + 16 + 64 + 14 + lines.length * 20 + (recent.length ? 14 + 32 : 0) + 16 + 14 + 22;
+    const c = document.createElement('canvas'); c.width = W * S; c.height = H * S;
+    const g = c.getContext('2d'); g.scale(S, S);
+    const bg = g.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, '#2a1260'); bg.addColorStop(.55, '#c0306a'); bg.addColorStop(1, '#ff8a00');
+    rr(g, 0, 0, W, H, 28); g.fillStyle = bg; g.fill(); g.save(); rr(g, 0, 0, W, H, 28); g.clip();
+    let s = r.year; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+    for (let k = 0; k < 40; k++) { g.fillStyle = `rgba(255,255,255,${.25 + rnd() * .5})`; g.beginPath(); g.arc(rnd() * W, rnd() * H * .6, .6 + rnd() * 1.6, 0, 7); g.fill(); }
+    const logo = await loadImg('icon.png?v=5');
+    let y = 22;
+    if (logo) { g.save(); rr(g, 22, y, 30, 30, 8); g.clip(); g.drawImage(logo, 22, y, 30, 30); g.restore(); }
+    g.textBaseline = 'alphabetic'; g.fillStyle = '#fff'; g.font = `700 16px ${FONT}`; g.fillText('星图年报', 60, y + 21);
+    g.fillStyle = '#ffd60a'; g.font = `900 16px ${FONT}`; const yt = String(r.year); g.fillText(yt, W - 22 - g.measureText(yt).width, y + 21);
+    y += 30 + 18; g.fillStyle = 'rgba(255,255,255,.75)'; g.font = `600 12px ${FONT}`; g.fillText('年度关键词', 22, y + 12);
+    y += 16; g.fillStyle = '#fff'; g.font = `900 34px ${FONT}`; g.fillText(fitText(g, r.keyword, W - 44), 22, y + 34);
+    y += 42 + 16;
+    [[r.added, '今年新增'], [r.total, '星图总数'], [r.daysTogether, '相伴天数']].forEach(([n, l], k) => {
+      const w = (W - 44 - 16) / 3, x = 22 + k * (w + 8);
+      rr(g, x, y, w, 64, 14); g.fillStyle = 'rgba(0,0,0,.22)'; g.fill();
+      g.textAlign = 'center'; g.fillStyle = '#fff'; g.font = `900 22px ${FONT}`; g.fillText(String(n), x + w / 2, y + 34);
+      g.fillStyle = 'rgba(255,255,255,.75)'; g.font = `500 11px ${FONT}`; g.fillText(l, x + w / 2, y + 52); g.textAlign = 'left';
+    });
+    y += 64 + 14;
+    for (const t of lines) { g.fillStyle = '#fff'; g.font = `600 13px ${FONT}`; g.fillText(fitText(g, t, W - 44), 22, y + 14); y += 20; }
+    if (recent.length) {
+      y += 14;
+      for (const [j, a] of recent.entries()) {
+        const x = 22 + j * 38; g.save(); rr(g, x, y, 32, 32, 7.5); g.clip();
+        const im = await loadImg(customIcon(a) || localIcon(a));
+        if (im) g.drawImage(im, x, y, 32, 32);
+        else { g.fillStyle = brand(a); g.fillRect(x, y, 32, 32); g.fillStyle = '#fff'; g.font = `600 14px ${FONT}`; g.textAlign = 'center'; g.fillText([...(a.name || '?').trim()][0]?.toUpperCase() || '?', x + 16, y + 21); g.textAlign = 'left'; }
+        g.restore();
+      }
+      y += 32;
+    }
+    y += 16; g.fillStyle = 'rgba(255,255,255,.7)'; g.font = `500 11px ${FONT}`; g.fillText('账号星图 · huichen.dev/account-atlas', 22, y + 11);
+    g.restore();
+    return c;
+  }
+  function openYearReport(year = yrDefaultYear()) {
+    $('#menu')?.classList.remove('open');
+    const r = yearReport(state, year), pages = yrPages(r);
+    let at = 0, canvas = null;
+    document.getElementById('yr')?.remove();
+    const el = document.createElement('div'); el.id = 'yr'; el.setAttribute('role', 'dialog'); el.setAttribute('aria-label', `${year} 星图年报`);
+    document.body.appendChild(el);
+    const stars = seed => { let s = seed; const rnd = () => (s = (s * 9301 + 49297) % 233280) / 233280;
+      return Array.from({ length: 60 }, () => `<i style="left:${rnd() * 100}%;top:${rnd() * 100}%;--s:${.5 + rnd() * 1.6}px;--d:${-rnd() * 6}s"></i>`).join(''); };
+    const show = () => {
+      const [a, b, html, last] = pages[at];
+      el.innerHTML = `<div class="yr-bg" style="--a:${a};--b:${b}"><div class="yr-stars">${stars(at * 31 + year)}</div></div>
+        <div class="yr-top-bar"><div class="yr-prog">${pages.map((_, k) => `<i class="${k <= at ? 'on' : ''}"></i>`).join('')}</div>
+        <div class="yr-head"><img src="icon.png?v=5" alt=""><b>星图年报</b><em>${year}</em><button class="yr-x" aria-label="关闭">✕</button></div></div>
+        <div class="yr-page">${html}</div>
+        <div class="yr-foot"><span>${at + 1} / ${pages.length}</span>${last ? '<button class="yr-go yr-share">分享年报</button>' : `<button class="yr-go">${at ? '下一页' : '开始'} →</button>`}</div>`;
+      $$('.yr-page > *', el).forEach((n, k) => n.style.setProperty('--i', k));
+      if (last) drawYearCard(r).then(c => { canvas = c; const im = $('#yrImg', el); if (im) im.src = c.toDataURL('image/png'); });
+    };
+    const go = d => { const n = Math.max(0, Math.min(pages.length - 1, at + d)); if (n !== at) { at = n; show(); } };
+    const close = () => { el.remove(); document.removeEventListener('keydown', key); };
+    const key = e => { if (e.key === 'Escape') close(); if (e.key === 'ArrowRight' || e.key === ' ') go(1); if (e.key === 'ArrowLeft') go(-1); };
+    document.addEventListener('keydown', key);
+    let sx = null;
+    el.addEventListener('pointerdown', e => { sx = e.clientX; });
+    el.addEventListener('click', e => {
+      if (e.target.closest('.yr-x')) return close();
+      if (e.target.closest('.yr-share')) {
+        if (!canvas) return;
+        return canvas.toBlob(async blob => {
+          if (!blob) return toast('图片没生成成功');
+          const name = `星图年报-${year}.png`, file = new File([blob], name, { type: 'image/png' });
+          try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: `星图年报 ${year}` }); return; } } catch (err) { if (err?.name === 'AbortError') return; }
+          const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1500); toast('图片已保存');
+        }, 'image/png');
+      }
+      if (e.target.closest('.yr-go')) return go(1);
+      if (sx !== null && Math.abs(e.clientX - sx) > 60) return go(e.clientX < sx ? 1 : -1);
+      go(e.clientX > innerWidth * .33 ? 1 : -1);
+    });
+    show();
+  }
+  // Dec / Jan, once per report year, with ≥ 3 real accounts: a toast offering the report (instead of the weekly 小提示)
+  function yearInvite() {
+    const now = new Date(), m = now.getMonth();
+    if ((m !== 11 && m !== 0) || tourOn()) return false;
+    const y = yrDefaultYear(now), k = 'atlas.year.invited.' + y;
+    if (localStorage.getItem(k) || state.accounts.filter(a => !isDemo(a)).length < 3) return false;
+    localStorage.setItem(k, '1');
+    toast(`你的 ${y} 星图年报生成好了`, { label: '去看看', fn: () => openYearReport(y) });
+    return true;
+  }
+
   // ---------- boot ----------
   if (state) remember();
   if (!state) {
@@ -2797,7 +2986,8 @@
     localStorage.setItem('atlas.nudgeAt', String(now));
     toast('好久没来记录新账号啦，要不要来看看呢～');   // plain text only: no address, number or name on screen
   }
-  setTimeout(nudge, 2500);
+  setTimeout(() => { if (!yearInvite()) nudge(); }, 2500);
+  { const m = $('#yrMenu'); if (m) m.textContent = `${yrDefaultYear()} 星图年报`; }
 
   paintTheme(); render(); Sync.init(); Sync.listeners.forEach(f => f());
   const first = cur();
