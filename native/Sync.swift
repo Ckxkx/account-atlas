@@ -392,6 +392,15 @@ final class Sync: ObservableObject {
     SavedConn(provider: c.provider ?? "github", token: c.token, pass: pass, salt: c.salt, key: c.key, url: c.url, user: c.user, gistId: c.gistId, at: Int64(nowMS()))
   }
 
+  /// 3.0.1 查看同步密码: the 同步密码 this device keeps for the connection in use (saved with it in the Keychain when
+  /// sync was turned on here); nil when it was set up before 2.9 or reconnected without it.
+  func storedPass() -> String? {
+    guard let c = conf else { return nil }
+    let id = SavedConns.idOf(c.provider ?? "github", c.url, c.user, c.gistId, c.token)
+    guard let s = SavedConns.all().first(where: { $0.id == id }), let p = s.pass, !p.isEmpty, s.salt == nil || s.salt == c.salt else { return nil }
+    return p
+  }
+
   /// 关闭同步: this device stops syncing, the connection is remembered (已保存的连接)
   func disable() {
     if let c = conf { SavedConns.remember(Sync.saved(c, pass: nil)) }
