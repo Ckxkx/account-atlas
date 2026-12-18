@@ -607,6 +607,8 @@ struct SplitMix {
 struct YRSummaryCard: View {
   @Environment(Store.self) var store
   let r: YearReport
+  /// on screen rounded; the exported image is full bleed and opaque, so no white corners once shared
+  var rounded = true
   var body: some View {
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 8) {
@@ -628,7 +630,7 @@ struct YRSummaryCard: View {
     .padding(22)
     .frame(width: 320)
     .background { bg }
-    .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
+    .clipShape(RoundedRectangle(cornerRadius: rounded ? 28 : 0, style: .continuous))
   }
 
   var bg: some View {
@@ -693,9 +695,10 @@ private struct YRShareButton: View {
       .padding(.horizontal, 18).padding(.vertical, 10).background(Color(hex: "#ffd60a"), in: Capsule())
   }
   @MainActor func render() {
-    let card = YRSummaryCard(r: r).environment(store).environment(\.colorScheme, .dark)
+    let card = YRSummaryCard(r: r, rounded: false).environment(store).environment(\.colorScheme, .dark)
     let rr = ImageRenderer(content: card)
     rr.scale = 3
+    rr.isOpaque = true
     image = rr.uiImage
   }
 }

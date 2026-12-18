@@ -112,6 +112,10 @@ struct RootView: View {
     }
     .environment(\.selectedTab, tab)
     .environment(\.tabDir, dir)
+    // 3.0: one Glow behind the whole TabView. While the tab bar cross-fades two pages both are part
+    // transparent for a few frames, and what showed through was the bare window (black): a dark flash on
+    // every switch. Now the dip lands on the same page colour, so the switch is a clean cross-fade.
+    .background(Glow().ignoresSafeArea())
     .sensoryFeedback(.selection, trigger: tab)
     .modifier(TabBarGlass())
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
@@ -461,8 +465,14 @@ struct TabContentEnter: ViewModifier {
   /// Keeps windows in sync with the stored theme (launch, external changes). No-op when equal.
   static func apply(_ theme: String) {
     let st = style(theme)
-    appWindows().forEach { if $0.overrideUserInterfaceStyle != st { $0.overrideUserInterfaceStyle = st } }
+    appWindows().forEach {
+      if $0.overrideUserInterfaceStyle != st { $0.overrideUserInterfaceStyle = st }
+      // the window itself under everything: the page colour (Glow's base), never the default black
+      if $0.backgroundColor != pageColor { $0.backgroundColor = pageColor }
+    }
   }
+  /// the plain page colour (Glow's base): black in dark, #f2f2f7 in light
+  static let pageColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0xf2 / 255, green: 0xf2 / 255, blue: 0xf7 / 255, alpha: 1) }
 }
 
 final class RevealDelegate: NSObject, CAAnimationDelegate {

@@ -418,9 +418,9 @@ private fun CatBar(c: YRCat, total: Int) {
 
 /** The summary image: fixed width, plain fills, so it records cleanly for sharing. */
 @Composable
-private fun SummaryCard(r: YearReport) {
+private fun SummaryCard(r: YearReport, rounded: Boolean = true) {
   val top = r.topIdentities.firstOrNull()?.let { Store.identity(it.id) }
-  Column(Modifier.width(320.dp).clip(RoundedCornerShape(28.dp))
+  Column(Modifier.width(320.dp).clip(RoundedCornerShape(if (rounded) 28.dp else 0.dp))
     .drawBehind {
       drawRect(Brush.verticalGradient(listOf(hex("#2a1260"), hex("#c0306a"), hex("#ff8a00"))))
       val rnd = Random(r.year)
@@ -463,7 +463,7 @@ private fun ShareSummaryButton(r: YearReport) {
   var busy by remember { mutableStateOf(false) }
   // an off-screen copy of the summary card, recorded for the image (drawn at zero alpha)
   Box(Modifier.size(1.dp).graphicsLayer { alpha = 0f }) {
-    Box(Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }) { SummaryCard(r) }
+    Box(Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }) { SummaryCard(r, rounded = false) }   // 3.0: full bleed, no white corners once shared
   }
   Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFD60A)).press {
     if (busy) return@press

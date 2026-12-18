@@ -76,11 +76,14 @@ struct ShareSheet: View {
 
   /// rendered natively (ImageRenderer) at 3x, with the theme the user is looking at
   @MainActor func render() {
-    let card = ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark, showMe: showMe)
+    // 3.0: exported square-cornered and opaque. A rounded card left transparent corners, which WeChat / Photos
+    // flatten to white, so the shared picture had white corners round it.
+    let card = ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark, showMe: showMe, rounded: false)
       .environment(store)
       .environment(\.colorScheme, scheme)
     let r = ImageRenderer(content: card)
     r.scale = 3
+    r.isOpaque = true
     image = r.uiImage
   }
 }
@@ -94,6 +97,8 @@ struct ShareCard: View {
   let hideValues: Bool
   let dark: Bool
   var showMe = true
+  /// on screen the card has rounded corners; the exported image is full bleed (no transparent corners)
+  var rounded = true
   @AppStorage(Profile.nameKey) var meName = ""
 
   static let rings: [(r: CGFloat, n: Int, size: CGFloat)] = [(58, 6, 30), (100, 11, 30), (142, 16, 28)]
@@ -179,7 +184,7 @@ struct ShareCard: View {
         }
       }
     }
-    .clipShape(RoundedRectangle(cornerRadius: 30, style: .continuous))
+    .clipShape(RoundedRectangle(cornerRadius: rounded ? 30 : 0, style: .continuous))
   }
 
   /// the logo in the middle, three faint rings, the apps placed evenly round them (inner ring first);

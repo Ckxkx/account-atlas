@@ -83,8 +83,10 @@ fun ShareSheet() {
     SheetBar("取消", "分享我的星图", if (busy) "生成中…" else "分享", chosen.isNotEmpty() && !busy) { hap(CONFIRM); share() }
     FormScroll {
       Box(Modifier.fillMaxWidth().padding(top = 12.dp), contentAlignment = Alignment.TopCenter) {
-        Box(Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }) {
-          ShareCard(withApps.filter { it.id in chosen }, hideValues)
+        // 3.0: the layer records the card square-cornered (full bleed, opaque), and only what is shown here is
+        // clipped round. A rounded export had transparent corners that apps flatten to white.
+        Box(Modifier.clip(RoundedCornerShape(28.dp)).drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }) {
+          ShareCard(withApps.filter { it.id in chosen }, hideValues, rounded = false)
         }
       }
       FormGroup(null, "打开时卡片上只有身份的种类和数量，不出现任何邮箱、手机号、QQ 号或微信号。") {
@@ -115,7 +117,7 @@ fun ShareSheet() {
 
 /** The image itself: fixed width, drawn with plain fills (no blur / shadow) so it records cleanly. */
 @Composable
-fun ShareCard(ids: List<Identity>, hideValues: Boolean) {
+fun ShareCard(ids: List<Identity>, hideValues: Boolean, rounded: Boolean = true) {
   val dark = pal.dark
   val fg = if (dark) Color.White else hex("#1c1c1e")
   val sub = if (dark) Color.White.copy(alpha = 0.62f) else hex("#3c3c43").copy(alpha = 0.7f)
@@ -123,7 +125,7 @@ fun ShareCard(ids: List<Identity>, hideValues: Boolean) {
   val accs = Store.data.accounts.filter { a -> a.identityIds.any { x -> ids.any { it.id == x } } }
   val order = Store.cats
   val cats = accs.groupingBy { it.category }.eachCount().entries.sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { order.indexOf(it.key).let { k -> if (k < 0) Int.MAX_VALUE else k } })
-  Column(Modifier.width(360.dp).clip(RoundedCornerShape(28.dp))
+  Column(Modifier.width(360.dp).clip(RoundedCornerShape(if (rounded) 28.dp else 0.dp))
     .drawBehind {
       drawRect(Brush.verticalGradient(if (dark) listOf(hex("#15151b"), hex("#07070a")) else listOf(hex("#ffffff"), hex("#eef0f6"))))
       drawCircle(Brush.radialGradient(listOf(accent.copy(alpha = if (dark) 0.45f else 0.25f), Color.Transparent), Offset(size.width * 0.15f, 0f), size.width * 0.9f), size.width * 0.9f, Offset(size.width * 0.15f, 0f))

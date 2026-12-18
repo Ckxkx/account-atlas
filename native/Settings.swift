@@ -56,11 +56,11 @@ struct SettingsSheet: View {
   static func iconTag(_ alt: String?) -> String { alt == "AppIconClassic" ? "AppIconClassic" : "" }
   @State private var appIcon: String = SettingsSheet.iconTag(UIApplication.shared.alternateIconName)
   private func setAppIcon(_ name: String) {
-    guard UIApplication.shared.supportsAlternateIcons, name != Self.iconTag(UIApplication.shared.alternateIconName) else { return }
-    let old = appIcon
+    guard UIApplication.shared.supportsAlternateIcons else { return }
     appIcon = name
-    UIApplication.shared.setAlternateIconName(name.isEmpty ? nil : name) { err in
-      if err != nil { DispatchQueue.main.async { appIcon = old } }
+    IconSwitcher.shared.request(name) { now, failed in
+      appIcon = now
+      if failed { store.show("图标没换成功，稍后再试一次") }
     }
   }
   private func openReport() {
@@ -818,4 +818,45 @@ private struct MeReportStrip: View {
 private struct MeEnter: ViewModifier {
   let inTab: Bool
   func body(content: Content) -> some View { if inTab { content.tabContentEnter(3) } else { content } }
+}
+
+
+/// 3.0: switching the App 图标 several times in a row failed ("多次更换图标会失败"). iOS rejects a
+/// setAlternateIconName that arrives while the previous change (and its system alert) is still in flight,
+/// usually with "Resource temporarily unavailable", and the old code then put the picker back to a stale value.
+/// Now calls go one at a time: taps while one is running only replace the pending target, the latest one wins,
+/// and a failed call is retried twice after a short pause before the picker shows what is really on the icon.
+@MainActor final class IconSwitcher {
+  static let shared = IconSwitcher()
+  private var busy = false
+  private var target: String? = nil
+  private var tries = 0
+  private var done: ((String, Bool) -> Void)? = nil
+
+  func request(_ name: String, done: @escaping (String, Bool) -> Void) {
+    target = name; tries = 0; self.done = done
+    if !busy { next() }
+  }
+  private var current: String { SettingsSheet.iconTag(UIApplication.shared.alternateIconName) }
+  private func next() {
+    guard let want = target else { return }
+    if want == current { target = nil; done?(want, false); return }
+    busy = true
+    UIApplication.shared.setAlternateIconName(want.isEmpty ? nil : want) { err in
+      let failed = err != nil
+      Task { @MainActor in
+        // give the system alert a moment to go before the next change
+        try? await Task.sleep(nanoseconds: failed ? 800_000_000 : 350_000_000)
+        IconSwitcher.shared.finished(want, failed: failed)
+      }
+    }
+  }
+  private func finished(_ want: String, failed: Bool) {
+    busy = false
+    if failed && target == want {
+      tries += 1
+      if tries > 2 { target = nil; done?(current, true); return }
+    }
+    next()
+  }
 }
