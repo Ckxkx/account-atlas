@@ -1,6 +1,17 @@
 package dev.huichen.atlas
 
 import android.content.Context
+import androidx.compose.animation.core.FastOutLinearInEasing
+import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalDensity
 import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -117,9 +128,36 @@ private val Y_FMT = DateTimeFormatter.ofPattern("yyyy.M.d")
 private fun Account.date(): LocalDate = java.time.Instant.ofEpochMilli(createdAt.toLong()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
 private fun Account.time(): String = java.time.Instant.ofEpochMilli(createdAt.toLong()).atZone(java.time.ZoneId.systemDefault()).let { "%d:%02d".format(it.hour, it.minute) }
 
+/** which way the last page turn went (1 = forward): the incoming page's parts drift in from that side */
+private var yrDir by mutableFloatStateOf(1f)
+
+/** 3.0: the report fades and settles in over the app (scale 1.04 → 1) and fades back out, instead of popping in */
 @Composable
 fun YearReportOverlay() {
-  val year = YearReportUI.open ?: return
+  val req = YearReportUI.open
+  val ctx = LocalContext.current
+  val still = remember { Splash.reduceMotion(ctx) }
+  var year by remember { mutableStateOf<Int?>(null) }
+  val appear = remember { Animatable(0f) }
+  LaunchedEffect(req) {
+    if (req != null) {
+      year = req
+      appear.animateTo(1f, if (still) tween(200, easing = LinearOutSlowInEasing) else spring(dampingRatio = 1f, stiffness = 195f))
+    } else if (year != null) {
+      appear.animateTo(0f, tween(220, easing = FastOutLinearInEasing))
+      year = null
+    }
+  }
+  val y = year ?: req ?: return
+  Box(Modifier.fillMaxSize().graphicsLayer {
+    alpha = appear.value
+    val sc = if (still) 1f else 1.04f - 0.04f * appear.value
+    scaleX = sc; scaleY = sc
+  }) { YearReportStory(y, still) }
+}
+
+@Composable
+private fun YearReportStory(year: Int, still: Boolean) {
   val today = remember { LocalDate.now() }
   val r = remember(year) { YearReports.build(Store.realData(), year, today, catOrder = Store.cats) }
   val pages = remember(r) { pagesFor(r) }
@@ -127,36 +165,60 @@ fun YearReportOverlay() {
   val hap = haptics()
   fun go(d: Int) {
     val n = (at + d).coerceIn(0, pages.size - 1)
-    if (n != at) { at = n; hap(TICK) } else if (d > 0) Unit
+    if (n != at) { yrDir = if (n > at) 1f else -1f; at = n; hap(TICK) }
   }
   BackHandler { if (at > 0) go(-1) else YearReportUI.open = null }
-  val pg = pages[at]
+  val slide = with(LocalDensity.current) { 28.dp.roundToPx() }
   Box(Modifier.fillMaxSize().background(Color.Black)) {
-    AnimatedContent(at, transitionSpec = { fadeIn(tween(380)) togetherWith fadeOut(tween(260)) }, label = "yr") { k ->
+    // the page background cross-fades a little slower than the words, so two pages never cut against each other
+    AnimatedContent(at, transitionSpec = { fadeIn(tween(if (still) 250 else 500)) togetherWith fadeOut(tween(if (still) 250 else 500)) }, label = "yrbg") { k ->
       val p = pages[k]
-      // entrance: 0 → 1 once per page, the parts of the page fade / rise in on it, staggered by their own offsets
-      val enter = remember { Animatable(0f) }
-      LaunchedEffect(Unit) { enter.animateTo(1f, tween(900, easing = FastOutSlowInEasing)) }
-      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.top, p.bottom)))) {
-        StarField(seed = k * 31 + year)
-        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars)
-          .padding(start = 28.dp, end = 28.dp, top = 64.dp, bottom = 96.dp)) {
-          p.content(this, enter.value)
+      Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(p.top, p.bottom)))) { StarField(seed = k * 31 + year) }
+    }
+    AnimatedContent(at, transitionSpec = {
+      if (still) fadeIn(tween(250)) togetherWith fadeOut(tween(250))
+      else {
+        val d = yrDir.toInt()
+        fadeIn(tween(200, easing = LinearOutSlowInEasing)) togetherWith
+          (fadeOut(tween(220, easing = FastOutLinearInEasing)) + slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } +
+            scaleOut(tween(220, easing = FastOutLinearInEasing), targetScale = 0.97f))
+      }
+    }, label = "yr") { k ->
+      val p = pages[k]
+      // entrance: 0 → 1 once per page, the parts of the page fade / drift in on it, staggered by their own offsets
+      val enter = remember { Animatable(if (still) 1f else 0f) }
+      LaunchedEffect(Unit) { if (!still) enter.animateTo(1f, tween(620, delayMillis = 80, easing = FastOutSlowInEasing)) }
+      // content sits a little above the middle of the space between the top bar and the buttons; short screens scale it down
+      BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).windowInsetsPadding(WindowInsets.navigationBars)
+        .padding(start = 28.dp, end = 28.dp, top = 70.dp, bottom = 84.dp)) {
+        val avail = maxHeight
+        val sc = (avail / 640.dp).coerceIn(0.78f, 1f)
+        Column(Modifier.fillMaxSize()) {
+          Spacer(Modifier.weight(1f))
+          Column(Modifier.fillMaxWidth().graphicsLayer { scaleX = sc; scaleY = sc; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f) }) {
+            p.content(this, enter.value)
+          }
+          Spacer(Modifier.weight(1f))
+          Spacer(Modifier.height(avail * 0.16f))
         }
       }
     }
-    // taps and swipes (the share button on the last page sits above this and takes its own taps)
+    // taps and swipes (the share button on the last page sits above this and takes its own taps); a swipe down closes
     Box(Modifier.fillMaxSize()
       .pointerInput(pages.size) {
-        var dx = 0f
-        detectHorizontalDragGestures(onDragStart = { dx = 0f }, onDragEnd = { if (abs(dx) > 60f) go(if (dx < 0) 1 else -1) }) { _, d -> dx += d }
+        var dx = 0f; var dy = 0f
+        detectDragGestures(onDragStart = { dx = 0f; dy = 0f }, onDragEnd = {
+          if (abs(dx) > 60f && abs(dx) > abs(dy)) go(if (dx < 0) 1 else -1)
+          else if (dy > 120.dp.toPx()) YearReportUI.open = null
+        }) { ch, d -> ch.consume(); dx += d.x; dy += d.y }
       }
       .pointerInput(pages.size) { detectTapGestures { o -> go(if (o.x > size.width * 0.33f) 1 else -1) } })
     // story progress + close
     Column(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 14.dp, vertical = 8.dp)) {
       Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         pages.indices.forEach { i ->
-          Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = if (i <= at) 0.92f else 0.25f)))
+          val a by animateFloatAsState(if (i <= at) 0.92f else 0.25f, tween(300), label = "seg")
+          Box(Modifier.weight(1f).height(3.dp).clip(RoundedCornerShape(2.dp)).background(Color.White.copy(alpha = a)))
         }
       }
       Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -193,10 +255,8 @@ private fun pagesFor(r: YearReport): List<Page> {
   out += Page(hex("#07071c"), hex("#2d1260")) { e -> Cover(r.year, e) }
   if (r.empty) {
     out += Page(hex("#0b1a3a"), hex("#1f1b78")) { e ->
-      Spacer(Modifier.weight(1f))
       Rise(e, 0f) { Headline("星图还空着") }
       Rise(e, 0.2f) { Body("添加第一个邮箱或手机号，再记下它注册过的 App，明年这里就有你的故事了。") }
-      Spacer(Modifier.weight(1.4f))
     }
     return out
   }
@@ -253,7 +313,7 @@ private fun pagesFor(r: YearReport): List<Page> {
     if (r.lateNight != null) {
       Rise(e, 0.1f) { Headline("最晚的一次\n是 ${r.lateNight.time()}") }
       Rise(e, 0.22f) { Body("${r.lateNight.date().monthValue} 月 ${r.lateNight.date().dayOfMonth} 日深夜，你还在记「${r.lateNight.name}」。早点睡呀。") }
-      Spacer(Modifier.height(34.dp))
+      Spacer(Modifier.height(30.dp))
     }
     if (r.streak >= 2) {
       Rise(e, 0.35f) { BigNumber("${r.streak}", "天连续添加") }
@@ -275,7 +335,7 @@ private fun pagesFor(r: YearReport): List<Page> {
       Rise(e, 0.1f) { Headline("${r.heavy.total} 个 App\n都靠这一个${kindName(i)}") }
       Rise(e, 0.25f) { Body("「${Store.title(i)}」是你的顶梁柱。记得给它开两步验证，换手机号或者忘记密码时，这一串都会受影响。") }
       Spacer(Modifier.height(20.dp))
-      Rise(e, 0.38f) { Body(if (AppLock.enabled) "应用锁开着，做得好。" else "小建议：设置 › 应用锁，给星图本身也上把锁。") }
+      Rise(e, 0.38f) { Body(if (AppLock.enabled) "应用锁开着，做得好。" else "小建议：我的 › 应用锁，给星图本身也上把锁。") }
     }
   }
   // 8. summary (the share image)
@@ -283,6 +343,7 @@ private fun pagesFor(r: YearReport): List<Page> {
     Rise(e, 0f) { Kicker("我的 ${r.year}") }
     Spacer(Modifier.height(10.dp))
     Rise(e, 0.12f) { Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) { SummaryCard(r) } }
+    Rise(e, 0.24f) { T("点右下角分享这张卡片", 13f, FontWeight.Medium, Color.White.copy(alpha = 0.6f), Modifier.fillMaxWidth().padding(top = 14.dp), align = TextAlign.Center) }
   }
   return out
 }
@@ -292,7 +353,8 @@ private fun pagesFor(r: YearReport): List<Page> {
 @Composable
 private fun Rise(e: Float, delayFrac: Float, content: @Composable () -> Unit) {
   val t = ((e - delayFrac) / (1f - delayFrac).coerceAtLeast(0.2f)).coerceIn(0f, 1f)
-  Box(Modifier.graphicsLayer { alpha = t; translationY = (1f - t) * 36.dp.toPx() }) { content() }
+  val d = yrDir
+  Box(Modifier.graphicsLayer { alpha = t; translationX = (1f - t) * 22.dp.toPx() * d; translationY = (1f - t) * 14.dp.toPx() }) { content() }
 }
 
 @Composable private fun Kicker(s: String) = T(s, 15f, FontWeight.SemiBold, Color.White.copy(alpha = 0.72f), Modifier.padding(bottom = 8.dp))
@@ -325,7 +387,6 @@ private fun StickerText(s: String, size: Float, fill: Color = Color(0xFFFFD60A),
 
 @Composable
 private fun ColumnScope.Cover(year: Int, e: Float) {
-  Spacer(Modifier.weight(0.8f))
   Rise(e, 0f) { T("回顾我的", 40f, FontWeight.Black, Color.White) }
   Rise(e, 0.12f) {
     Box(Modifier.graphicsLayer { rotationZ = -4f }) { StickerText("$year", 104f) }
@@ -333,18 +394,17 @@ private fun ColumnScope.Cover(year: Int, e: Float) {
   Rise(e, 0.3f) { T("账号星图", 40f, FontWeight.Black, Color.White) }
   Spacer(Modifier.height(18.dp))
   Rise(e, 0.45f) { Body("这一年你在哪些地方留下了账号，用了哪些身份，都在这几页里。只用这台设备上的数据，不上传。") }
-  Spacer(Modifier.weight(1f))
 }
 
 @Composable
 private fun TimelineRow(date: String, text: String, sub: String?, last: Boolean) {
-  Row {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-      Box(Modifier.size(12.dp).clip(CircleShape).background(Color(0xFFFFB3D9)))
-      if (!last) Box(Modifier.width(2.dp).height(78.dp).background(Color.White.copy(alpha = 0.28f)))
+  Row(Modifier.height(IntrinsicSize.Min)) {
+    Column(Modifier.fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+      Box(Modifier.padding(top = 8.dp).size(12.dp).clip(CircleShape).background(Color(0xFFFFB3D9)))
+      if (!last) Box(Modifier.width(2.dp).weight(1f).background(Color.White.copy(alpha = 0.28f)))
     }
     Spacer(Modifier.width(16.dp))
-    Column(Modifier.padding(bottom = 18.dp)) {
+    Column(Modifier.padding(bottom = if (last) 0.dp else 22.dp)) {
       T(date, 22f, FontWeight.Black, Color(0xFFFFB3D9))
       T(text, 17f, FontWeight.SemiBold, Color.White, Modifier.padding(top = 4.dp))
       if (sub != null) T(sub, 15f, FontWeight.Medium, Color.White.copy(alpha = 0.7f), Modifier.padding(top = 2.dp))

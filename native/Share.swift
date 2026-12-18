@@ -10,8 +10,7 @@ struct ShareSheet: View {
   @Environment(\.colorScheme) var scheme
   @State private var hide = true
   @State private var showMe = true
-  @AppStorage(Profile.nameKey) var meName = ""
-  @AppStorage(Profile.avatarKey) private var meAvatar = ""
+  @AppStorage(Profile.photoKey) private var mePhoto = false
   @AppStorage(Profile.revKey) private var meRev = 0
   @State private var chosen: Set<String> = []
   @State private var ready = false
@@ -21,7 +20,7 @@ struct ShareSheet: View {
     (store.index.emails + store.index.phones + store.index.logins).filter { !store.accounts(of: $0.id).isEmpty }
   }
   var picked: [Identity] { withApps.filter { chosen.contains($0.id) } }
-  var renderKey: String { "\(hide)|\(showMe)|\(meName)|\(meAvatar)|\(meRev)|\(scheme == .dark)|" + picked.map(\.id).joined(separator: ",") }
+  var renderKey: String { "\(hide)|\(showMe)|\(store.profile.nameText)|\(store.profile.avatarID)|\(mePhoto)|\(meRev)|\(scheme == .dark)|" + picked.map(\.id).joined(separator: ",") }
 
   var body: some View {
     NavigationStack {
@@ -99,7 +98,6 @@ struct ShareCard: View {
   var showMe = true
   /// on screen the card has rounded corners; the exported image is full bleed (no transparent corners)
   var rounded = true
-  @AppStorage(Profile.nameKey) var meName = ""
 
   static let rings: [(r: CGFloat, n: Int, size: CGFloat)] = [(58, 6, 30), (100, 11, 30), (142, 16, 28)]
   static let side: CGFloat = 316
@@ -116,6 +114,7 @@ struct ShareCard: View {
     let accent = Color(hex: ids.first.map { cardTint($0) } ?? "#5e5ce6")
     let emails = ids.filter { $0.type == "email" }.count, phones = ids.filter { $0.type == "phone" }.count
     let logins = ids.filter(\.isLogin).count
+    let meName = store.profile.nameText
     VStack(alignment: .leading, spacing: 0) {
       HStack(spacing: 10) {
         if showMe { AvatarView(size: 38, still: true) }

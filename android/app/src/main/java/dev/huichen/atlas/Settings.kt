@@ -1,6 +1,35 @@
 package dev.huichen.atlas
 
 import android.text.format.DateUtils
+import androidx.activity.compose.BackHandler
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Contrast
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PersonOff
+import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.TouchApp
+import androidx.compose.material.icons.filled.Update
+import androidx.compose.material.icons.filled.ViewCarousel
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
@@ -114,30 +143,265 @@ fun syncStatus(): String = when (Sync.state) {
   else -> if (Sync.at > 0) "已同步 " + DateUtils.getRelativeTimeSpanString(Sync.at.toLong(), System.currentTimeMillis(), DateUtils.MINUTE_IN_MILLIS) else "已开启"
 }
 
+/** 我的 (3.0, like iOS SettingsSheet(inTab: true)): a tab of its own instead of a sheet behind ⋯. Up top the star-map
+ *  hero card (avatar, nickname, numbers, 分享) and the 年报 strip, then settings-style groups; 备份与恢复 and the other
+ *  rarely used pages are one level down. */
 @Composable
-fun SettingsSheet() {
-  var page by remember { mutableStateOf("main") }
+fun MeScreen() {
+  var page by rememberSaveable { mutableStateOf("main") }
+  BackHandler(enabled = page != "main" && Store.routes.isEmpty()) { page = "main" }
   AnimatedContent(page, transitionSpec = {
     if (targetState != "main") (slideInHorizontally(calm()) { it } + fadeIn()) togetherWith (slideOutHorizontally(calm()) { -it / 3 } + fadeOut())
     else (slideInHorizontally(calm()) { -it / 3 } + fadeIn()) togetherWith (slideOutHorizontally(calm()) { it } + fadeOut())
-  }, label = "settings") { p ->
-    when (p) {
-      "sync" -> SyncPage { page = "main" }
-      "order" -> OrderPage { page = "main" }
-      "cats" -> CategoriesPage { page = "main" }
-      "update" -> UpdatePage { page = "main" }
-      else -> SettingsMain { page = it }
+  }, label = "me") { p ->
+    if (p == "main") MeMain { page = it }
+    else Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(bottom = 64.dp)) {
+      when (p) {
+        "sync" -> SyncPage { page = "main" }
+        "order" -> OrderPage { page = "main" }
+        "cats" -> CategoriesPage { page = "main" }
+        "update" -> UpdatePage { page = "main" }
+        "backup" -> BackupPage { page = "main" }
+      }
     }
   }
 }
 
+/** a list row in the Settings style: white symbol on a small coloured squircle, then the title */
 @Composable
-fun SettingsMain(go: (String) -> Unit) {
+fun MeRow(icon: ImageVector, title: String, color: String, trailing: (@Composable () -> Unit)? = null, chevron: Boolean = false, out: Boolean = false,
+          enabled: Boolean = true, onClick: (() -> Unit)? = null) {
+  Row(Modifier.fillMaxWidth().then(if (onClick != null) Modifier.press(1f, enabled = enabled, onClick = onClick) else Modifier).padding(horizontal = 16.dp).height(50.dp),
+    verticalAlignment = Alignment.CenterVertically) {
+    Box(Modifier.size(29.dp).clip(RoundedCornerShape(7.dp)).background(Brush.verticalGradient(listOf(hex(color).copy(alpha = 0.85f), hex(color)))), contentAlignment = Alignment.Center) {
+      Icon(icon, null, Modifier.size(18.dp), tint = Color.White)
+    }
+    Spacer(Modifier.width(12.dp))
+    T(title, 17f, color = if (enabled) pal.primary else pal.tertiary, modifier = Modifier.weight(1f), lines = 1)
+    trailing?.invoke()
+    if (chevron) Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = pal.tertiary)
+    if (out) Icon(Icons.AutoMirrored.Filled.OpenInNew, null, Modifier.size(16.dp), tint = pal.tertiary)
+  }
+}
+
+@Composable
+private fun MeSwitch(on: Boolean, enabled: Boolean = true, onChange: (Boolean) -> Unit) =
+  Switch(on, onChange, enabled = enabled, colors = SwitchDefaults.colors(checkedTrackColor = hex("#34c759"), checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent))
+
+@Composable
+fun MeMain(go: (String) -> Unit) {
   val ctx = LocalContext.current
-  var askWipe by remember { mutableStateOf(false) }
+  val act = ctx.fragmentActivity()
+  val uri = LocalUriHandler.current
   var themeMenu by remember { mutableStateOf(false) }
   var iconMenu by remember { mutableStateOf(false) }
+  var relockMenu by remember { mutableStateOf(false) }
   var appIcon by remember { mutableStateOf(AppIcon.current(ctx)) }
+  val ry = YearReports.defaultYear(LocalDate.now())
+  Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+    Spacer(Modifier.windowInsetsPadding(WindowInsets.statusBars).height(16.dp))
+    LargeTitle("我的")
+    Column(Modifier.padding(horizontal = 16.dp).padding(top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+      MeHero { Store.push(Route.Share) }
+      Box(Modifier.press(0.97f) { YearReportUI.open = ry }) { MeReportStrip(ry) }
+    }
+    // 隐私
+    val lockOK = remember(AppLock.resumeTick) { AppLock.available(ctx) }
+    FormGroup("隐私", if (!lockOK) "账号默认打码，卡片上的眼睛可以临时显示。应用锁要先在系统设置中设置锁屏密码。"
+      else "账号默认打码，卡片上的眼睛可以临时显示，App 退到后台会重新打码。应用锁开启后，打开账号星图和查看完整账号要验证指纹、面部或锁屏密码。") {
+      // 2.6: with the 应用锁 on, showing every value (turning this off) asks for authentication first
+      val setMask: (Boolean) -> Unit = { v -> if (v) Store.putMask(true) else AppLock.reveal(act) { Store.putMask(false) } }
+      MeRow(Icons.Filled.VisibilityOff, "默认隐藏账号", "#5e5ce6", trailing = { MeSwitch(Store.maskValues) { setMask(it) } }) { setMask(!Store.maskValues) }
+      Divider(54)
+      MeRow(Icons.Filled.PersonOff, "隐藏用户名", "#8e8e93", trailing = { MeSwitch(Store.hideNames) { Store.putHideNames(it) } }) { Store.putHideNames(!Store.hideNames) }
+      Divider(54)
+      MeRow(Icons.Filled.Lock, "应用锁", "#30b158", enabled = lockOK || AppLock.enabled, trailing = {
+        MeSwitch(AppLock.enabled, lockOK || AppLock.enabled) { on -> act?.let { AppLock.setEnabled(it, on) } }
+      }) { if (lockOK || AppLock.enabled) act?.let { AppLock.setEnabled(it, !AppLock.enabled) } }
+      if (AppLock.enabled) {
+        Divider(54)
+        Box {
+          MeRow(Icons.Filled.Timer, "重新锁定", "#30b158", trailing = { T(AppLock.relockLabel(), 17f, color = pal.secondary) }) { relockMenu = true }
+          DropdownMenu(relockMenu, { relockMenu = false }, Modifier.align(Alignment.TopEnd)) {
+            AppLock.RELOCK.forEach { (sec, n) -> DropdownMenuItem({ Text(if (sec == 0) "立即" else "离开 $n 后") }, { relockMenu = false; AppLock.setRelock(sec) }) }
+          }
+        }
+      }
+    }
+    // 外观与整理
+    FormGroup("外观与整理") {
+      Box {
+        MeRow(Icons.Filled.Contrast, "外观", "#0a84ff", trailing = { T(mapOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统")[Store.theme] ?: "深色", 17f, color = pal.secondary) }) { themeMenu = true }
+        DropdownMenu(themeMenu, { themeMenu = false }, Modifier.align(Alignment.TopEnd)) {
+          listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (k, n) ->
+            DropdownMenuItem({ Text(n) }, { themeMenu = false; Store.putTheme(k) })
+          }
+        }
+      }
+      Divider(54)
+      // 2.7 可更换图标 (launcher may take a few seconds to redraw the home-screen icon)
+      Box {
+        MeRow(Icons.Filled.Apps, "App 图标", "#ff9f0a", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "星轨", 17f, color = pal.secondary) }) { iconMenu = true }
+        DropdownMenu(iconMenu, { iconMenu = false }, Modifier.align(Alignment.TopEnd)) {
+          AppIcon.options.forEach { (k, n) ->
+            DropdownMenuItem({ Text(n) }, { iconMenu = false; AppIcon.set(ctx, k); appIcon = AppIcon.current(ctx) })
+          }
+        }
+      }
+      Divider(54)
+      MeRow(Icons.Filled.ViewCarousel, "卡片顺序", "#ff375f", chevron = true) { go("order") }
+      Divider(54)
+      MeRow(Icons.Filled.Folder, "分类管理", "#64d2ff", chevron = true) { go("cats") }
+    }
+    // 数据
+    FormGroup("数据") {
+      MeRow(Icons.Filled.Cloud, "加密同步", "#0a84ff", trailing = { T(syncStatus(), 15f, color = pal.secondary, lines = 1) }, chevron = true) { go("sync") }
+      Divider(54)
+      MeRow(Icons.Filled.Storage, "备份与恢复", "#8e8e93", chevron = true) { go("backup") }
+    }
+    // 帮助与关于
+    FormGroup("帮助与关于", "新版本在蓝奏云下载，密码 0874，直接覆盖安装，数据不会丢失。") {
+      val ver = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() }
+      MeRow(Icons.Filled.TouchApp, "操作演示", "#bf5af2") { Tour.start(firstRun = false) }
+      Divider(54)
+      // 软件更新: its own page (checks when opened; 自动检查更新 is there too)
+      MeRow(Icons.Filled.Update, "软件更新", "#30b158", trailing = { if (ver != null) T(ver, 15f, color = pal.secondary) }, chevron = true) { go("update") }
+      Divider(54)
+      MeRow(Icons.Filled.Download, "下载新版本", "#0a84ff", out = true) { runCatching { uri.openUri("https://wwbsj.lanzoup.com/b01i61dn1a") } }
+      Divider(54)
+      MeRow(Icons.Filled.Code, "源代码", "#1d1d1f", out = true) { runCatching { uri.openUri("https://github.com/Ckxkx/account-atlas") } }
+    }
+    Column(Modifier.fillMaxWidth().padding(top = 24.dp, start = 24.dp, end = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+      T("账号星图", 13f, FontWeight.SemiBold, pal.secondary)
+      T("数据只在本机和你自己的私有 Gist / WebDAV · 密码存本机系统钥匙串", 11f, color = pal.tertiary, modifier = Modifier.padding(top = 4.dp), align = TextAlign.Center)
+    }
+    Spacer(Modifier.windowInsetsPadding(WindowInsets.navigationBars).height(110.dp))
+  }
+}
+
+/** 我的 header: the user's own star map in miniature. A night panel tinted by the first card, the avatar and
+ *  nickname, the first three identity cards fanned out like the wallet, the numbers that matter and 分享. */
+@Composable
+fun MeHero(share: () -> Unit) {
+  val hap = haptics()
+  val d = Store.realData()
+  val ids = d.identities.filter { !it.isDemo }
+  val accs = d.accounts.filter { it.demo != true }
+  val first = accs.minOfOrNull { it.createdAt }
+  val days = first?.let {
+    val start = java.time.Instant.ofEpochMilli(it.toLong()).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+    maxOf(1L, java.time.temporal.ChronoUnit.DAYS.between(start, LocalDate.now()))
+  } ?: 0L
+  val fan = (ids.filter { it.type == "email" } + ids.filter { it.type == "phone" } + ids.filter { it.isLogin }).take(3)
+  val tint = hex(fan.firstOrNull()?.let { cardHex(it) } ?: "#5e5ce6")
+  val name = Store.profile.nameText
+  val shape = RoundedCornerShape(26.dp)
+  Column(Modifier.fillMaxWidth().heightIn(min = 230.dp).clip(shape)
+    .drawBehind {
+      drawRect(Brush.verticalGradient(listOf(hex("#0b0b1a"), hex("#15122e"))))
+      val c = Offset(size.width * 0.95f, size.height * 0.05f)
+      drawCircle(Brush.radialGradient(listOf(tint.copy(alpha = 0.55f), Color.Transparent), c, 260.dp.toPx()), 260.dp.toPx(), c)
+      val rnd = kotlin.random.Random(7)
+      repeat(38) {
+        val r = (0.4f + rnd.nextFloat() * 1.1f).dp.toPx()
+        drawCircle(Color.White.copy(alpha = 0.15f + rnd.nextFloat() * 0.45f), r, Offset(rnd.nextFloat() * size.width, rnd.nextFloat() * size.height))
+      }
+    }
+    .border(1.dp, Color.White.copy(alpha = 0.08f), shape).padding(18.dp)) {
+    Row(verticalAlignment = Alignment.Top) {
+      Row(Modifier.weight(1f).press(0.96f) { hap(TICK); Store.push(Route.Profile) }, verticalAlignment = Alignment.CenterVertically) {
+        AvatarView(48.dp)
+        Spacer(Modifier.width(11.dp))
+        Column {
+          T(name.ifEmpty { "给自己起个名字" }, 17f, FontWeight.Bold, Color.White.copy(alpha = if (name.isEmpty()) 0.75f else 1f), lines = 1)
+          Row(verticalAlignment = Alignment.CenterVertically) {
+            T(if (name.isEmpty()) "点这里换头像" else "我的星图", 12f, FontWeight.Medium, Color.White.copy(alpha = 0.55f))
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, Modifier.size(14.dp), tint = Color.White.copy(alpha = 0.55f))
+          }
+        }
+      }
+      Spacer(Modifier.width(8.dp))
+      MeFan(fan, Modifier.padding(top = 2.dp, end = 6.dp))
+    }
+    Spacer(Modifier.height(14.dp))
+    if (accs.isEmpty()) T("还没有星星", 30f, FontWeight.ExtraBold, Color.White)
+    else {
+      Row(verticalAlignment = Alignment.Bottom) {
+        T("${accs.size}", 36f, FontWeight.ExtraBold, Color.White)
+        Spacer(Modifier.width(5.dp))
+        T("个 App", 15f, FontWeight.Bold, Color.White.copy(alpha = 0.9f), Modifier.padding(bottom = 6.dp))
+      }
+      val bound = accs.flatMap { it.identityIds }.toSet().intersect(ids.map { it.id }.toSet()).size
+      T("绑定在 $bound 个身份上 · 相伴 $days 天", 12f, FontWeight.Medium, Color.White.copy(alpha = 0.6f), Modifier.padding(top = 2.dp))
+    }
+    Spacer(Modifier.height(16.dp))
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Bottom) {
+      val logins = ids.count { it.isLogin }
+      @Composable fun num(n: Int, l: String) = Column { T("$n", 19f, FontWeight.Bold, Color.White); T(l, 11f, FontWeight.Medium, Color.White.copy(alpha = 0.55f)) }
+      @Composable fun bar() = Box(Modifier.padding(horizontal = 14.dp).width(1.dp).height(26.dp).background(Color.White.copy(alpha = 0.14f)))
+      num(ids.count { it.type == "email" }, "邮箱")
+      bar()
+      num(ids.count { it.type == "phone" }, "手机号")
+      if (logins > 0) { bar(); num(logins, loginGroupName(d).replace(" ", "")) }
+      Spacer(Modifier.weight(1f).widthIn(min = 8.dp))
+      val ok = accs.isNotEmpty()
+      Row(Modifier.graphicsLayer { alpha = if (ok) 1f else 0.5f }.press(0.94f, enabled = ok) { hap(TICK); share() }.height(34.dp).clip(CircleShape).background(Color.White).padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Outlined.Share, null, Modifier.size(16.dp), tint = Color.Black)
+        Spacer(Modifier.width(5.dp))
+        T("分享", 14f, FontWeight.SemiBold, Color.Black)
+      }
+    }
+  }
+}
+
+/** up to three mini cards fanned like a hand of cards; dashed outlines when there are none yet */
+@Composable
+private fun MeFan(cards: List<Identity>, modifier: Modifier = Modifier) {
+  Box(modifier.size(120.dp, 64.dp), contentAlignment = Alignment.BottomCenter) {
+    if (cards.isEmpty()) {
+      (0 until 3).forEach { k ->
+        Box(Modifier.graphicsLayer { rotationZ = (k - 1) * 11f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f); translationX = (k - 1) * 16.dp.toPx() }
+          .size(74.dp, 48.dp).drawBehind {
+            drawRoundRect(Color.White.copy(alpha = 0.25f), cornerRadius = androidx.compose.ui.geometry.CornerRadius(6.dp.toPx()),
+              style = androidx.compose.ui.graphics.drawscope.Stroke(1.dp.toPx(), pathEffect = androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(4.dp.toPx(), 3.dp.toPx()))))
+          })
+      }
+    } else {
+      val n = cards.size
+      cards.withIndex().reversed().forEach { (k, i) ->
+        val c = k - (n - 1) / 2f
+        Box(Modifier.graphicsLayer {
+          rotationZ = c * 11f; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 1f)
+          translationX = c * 16.dp.toPx(); translationY = kotlin.math.abs(c) * 3.dp.toPx()
+          shadowElevation = 6.dp.toPx(); shape = CardShape(i.isPhone); clip = false
+        }) { SmallCard(i, kindIcon(i), 74.dp, 48.dp) }
+      }
+    }
+  }
+}
+
+/** the 年报 strip: one slim line, the report's own sunset gradient */
+@Composable
+private fun MeReportStrip(year: Int) {
+  Row(Modifier.fillMaxWidth().height(62.dp).clip(RoundedCornerShape(20.dp))
+    .background(Brush.horizontalGradient(listOf(hex("#3b1a7a"), hex("#c0306a"), hex("#ff8a00")))).padding(horizontal = 16.dp),
+    verticalAlignment = Alignment.CenterVertically) {
+    T("$year", 15f, FontWeight.Black, hex("#241046"), Modifier.clip(RoundedCornerShape(7.dp)).background(hex("#ffd60a")).padding(horizontal = 8.dp, vertical = 3.dp))
+    Spacer(Modifier.width(12.dp))
+    Column(Modifier.weight(1f)) {
+      T("星图年报", 16f, FontWeight.Bold, Color.White)
+      T(if (YearReports.inSeason(LocalDate.now())) "这一年你在哪里留下了账号" else "这一年到现在", 12f, FontWeight.Medium, Color.White.copy(alpha = 0.8f))
+    }
+    Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = Color.White.copy(alpha = 0.8f))
+  }
+}
+
+/** 备份与恢复: export / import, the restore point, 示例数据 and 清空 — used now and then, so one level down */
+@Composable
+fun BackupPage(back: () -> Unit) {
+  val ctx = LocalContext.current
+  var askWipe by remember { mutableStateOf(false) }
   val act = ctx.fragmentActivity()
   // 2.6: what 导出 writes (encrypted or plain) is made first, then the file picker saves exactly that
   var pendingExport by remember { mutableStateOf<String?>(null) }
@@ -149,14 +413,13 @@ fun SettingsMain(go: (String) -> Unit) {
   }
   var pendingImport by remember { mutableStateOf<String?>(null) }
   var encImport by remember { mutableStateOf<String?>(null) }
-  var relockMenu by remember { mutableStateOf(false) }
   // a plain backup (as read from the file, or just decrypted) goes down the existing import path
   val importPlain: (String) -> Unit = { text ->
     when {
       Store.readBackup(text) == null -> Store.show("这不是账号星图的备份文件")
       // replacing what is there is asked first; the old data is kept as a restore point either way
       Store.data.identities.isNotEmpty() || Store.data.accounts.isNotEmpty() -> pendingImport = text
-      Store.importBackup(text) -> Store.popAll()
+      Store.importBackup(text) -> back()
     }
   }
   var askDemo by remember { mutableStateOf(false) }
@@ -172,88 +435,13 @@ fun SettingsMain(go: (String) -> Unit) {
     }
   }
   Column {
-    SheetBar(null, "设置", "完成") { Store.pop() }
+    SheetBar("我的", "备份与恢复", null, onLeft = back, leftIcon = true)
     FormScroll {
-      FormGroup {
-        SettingRow(Icons.Outlined.Cloud, "加密同步", trailing = { T(syncStatus(), 14f, color = pal.secondary) }, chevron = true) { go("sync") }
-      }
-      FormGroup {
-        // 2.6: with the 应用锁 on, showing every value (turning this off) asks for authentication first
-        val setMask: (Boolean) -> Unit = { v -> if (v) Store.putMask(true) else AppLock.reveal(act) { Store.putMask(false) } }
-        SettingRow(Icons.Outlined.VisibilityOff, "默认隐藏账号", trailing = {
-          Switch(Store.maskValues, { setMask(it) }, colors = SwitchDefaults.colors(checkedTrackColor = hex("#34c759"), checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent))
-        }) { setMask(!Store.maskValues) }
-        Divider()
-        SettingRow(Icons.Outlined.PersonOff, "隐藏用户名", trailing = {
-          Switch(Store.hideNames, { Store.putHideNames(it) }, colors = SwitchDefaults.colors(checkedTrackColor = hex("#34c759"), checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent))
-        }) { Store.putHideNames(!Store.hideNames) }
-        Divider()
-        Box {
-          SettingRow(Icons.Outlined.Contrast, "外观", trailing = { T(mapOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统")[Store.theme] ?: "深色", 17f, color = pal.secondary) }) { themeMenu = true }
-          DropdownMenu(themeMenu, { themeMenu = false }, Modifier.align(Alignment.TopEnd)) {
-            listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (k, n) ->
-              DropdownMenuItem({ Text(n) }, { themeMenu = false; Store.putTheme(k) })
-            }
-          }
-        }
-        Divider()
-        // 2.7 可更换图标 (launcher may take a few seconds to redraw the home-screen icon)
-        Box {
-          SettingRow(Icons.Outlined.Apps, "App 图标", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "星轨", 17f, color = pal.secondary) }) { iconMenu = true }
-          DropdownMenu(iconMenu, { iconMenu = false }, Modifier.align(Alignment.TopEnd)) {
-            AppIcon.options.forEach { (k, n) ->
-              DropdownMenuItem({ Text(n) }, { iconMenu = false; AppIcon.set(ctx, k); appIcon = AppIcon.current(ctx) })
-            }
-          }
-        }
-        Divider()
-        SettingRow(Icons.Outlined.SwapVert, "调整卡片顺序", chevron = true) { go("order") }
-        Divider()
-        SettingRow(Icons.Outlined.Folder, "分类管理", chevron = true) { go("cats") }
-        Divider()
-        SettingRow(Icons.Outlined.School, "操作演示", chevron = true) { Tour.start(firstRun = false) }
-      }
-      // 2.6 应用锁
-      val lockOK = remember(AppLock.resumeTick) { AppLock.available(ctx) }
-      FormGroup(footer = if (!lockOK) "请先在系统设置中设置锁屏密码" else "打开账号星图、或离开后再回来时，要验证指纹、面部或锁屏密码。开启后，查看完整账号也要先验证。") {
-        SettingRow(Icons.Outlined.Lock, "应用锁", color = if (lockOK || AppLock.enabled) null else pal.tertiary, trailing = {
-          Switch(AppLock.enabled, { on -> act?.let { AppLock.setEnabled(it, on) } }, enabled = lockOK || AppLock.enabled,
-            colors = SwitchDefaults.colors(checkedTrackColor = hex("#34c759"), checkedThumbColor = Color.White, checkedBorderColor = Color.Transparent))
-        }) { if (lockOK || AppLock.enabled) act?.let { AppLock.setEnabled(it, !AppLock.enabled) } }
-        if (AppLock.enabled) {
-          Divider()
-          Box {
-            SettingRow(Icons.Outlined.Timer, "重新锁定", trailing = { T(AppLock.relockLabel(), 17f, color = pal.secondary) }) { relockMenu = true }
-            DropdownMenu(relockMenu, { relockMenu = false }, Modifier.align(Alignment.TopEnd)) {
-              AppLock.RELOCK.forEach { (sec, n) -> DropdownMenuItem({ Text(if (sec == 0) "立即" else "离开 $n 后") }, { relockMenu = false; AppLock.setRelock(sec) }) }
-            }
-          }
-        }
-      }
-      FormGroup(footer = "生成一张卡片图片：有哪些 App、各用哪个身份。默认不显示任何邮箱和号码。年报只读这台设备上的数据，不上传。") {
-        val ry = YearReports.defaultYear(java.time.LocalDate.now())
-        SettingRow(Icons.Outlined.AutoAwesome, "$ry 星图年报", chevron = true) { YearReportUI.open = ry }
-        Divider()
-        SettingRow(Icons.Outlined.Share, "分享我的星图", chevron = true) { Store.push(Route.Share) }
-      }
-      FormGroup(footer = "备份是 JSON 文件，和网页版、iOS 版通用。" + when {
-        Store.hasDemo -> ""
-        Sync.on -> "开着同步时不能载入示例。"
-        Demo.hasReal(Store.data) -> "已经有自己的数据时不能载入示例，免得和真实数据混在一起。"
-        else -> ""
-      }) {
+      FormGroup(footer = "备份是 JSON 文件，和网页版、iOS 版通用。导入或清空前的数据会先存一份，可以在这里恢复。") {
         // 2.6: exporting always asks for the screen lock first (when the device has one), then for a password
         SettingRow(Icons.Outlined.Upload, "导出备份") { act?.let { AppLock.require(it, "导出备份") { askExport = true } } }
         Divider()
         SettingRow(Icons.Outlined.Download, "导入备份") { AppLock.expectReturn(); importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
-        if (Store.hasDemo) {
-          Divider()
-          SettingRow(Icons.Outlined.PlaylistRemove, "清除示例数据", color = pal.red) { Store.clearDemo() }
-        } else {
-          Divider()
-          val ok = Store.canLoadDemo
-          SettingRow(Icons.Outlined.PlaylistAdd, "载入示例", color = if (ok) null else pal.tertiary) { if (ok) askDemo = true }
-        }
         Store.restoreTitle()?.let { t ->
           Divider()
           SettingRow(Icons.Outlined.Restore, t, trailing = {
@@ -261,26 +449,20 @@ fun SettingsMain(go: (String) -> Unit) {
           }) { askRestore = true }
         }
       }
-      FormGroup(footer = "在蓝奏云下载，密码 0874。直接覆盖安装，数据不会丢失。") {
-        val ver = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() }
-        val uri = LocalUriHandler.current
-        SettingRow(Icons.Outlined.NewReleases, "下载新版本", trailing = { if (ver != null) T("当前 $ver", 14f, color = pal.secondary) }, chevron = true) {
-          runCatching { uri.openUri("https://wwbsj.lanzoup.com/b01i61dn1a") }
-        }
-        // 软件更新: its own page (checks when opened; 自动检查更新 is there too)
-        Divider()
-        SettingRow(Icons.Outlined.Update, "软件更新", chevron = true) { go("update") }
-        Divider()
-        SettingRow(Icons.Outlined.Code, "源代码 / GitHub 仓库", chevron = true) {
-          runCatching { uri.openUri("https://github.com/Ckxkx/account-atlas") }
+      FormGroup(footer = when {
+        Store.hasDemo -> null
+        Sync.on -> "开着同步时不能载入示例。"
+        Demo.hasReal(Store.data) -> "已经有自己的数据时不能载入示例，免得和真实数据混在一起。"
+        else -> "加入几个虚构的邮箱、手机号和 App，看看星图长什么样。"
+      }) {
+        if (Store.hasDemo) SettingRow(Icons.Outlined.PlaylistRemove, "清除示例数据", color = pal.red) { Store.clearDemo() }
+        else {
+          val ok = Store.canLoadDemo
+          SettingRow(Icons.Outlined.PlaylistAdd, "载入示例", color = if (ok) null else pal.tertiary) { if (ok) askDemo = true }
         }
       }
       FormGroup {
         SettingRow(Icons.Outlined.DeleteOutline, "清空全部数据", color = pal.red) { askWipe = true }
-      }
-      Column(Modifier.fillMaxWidth().padding(top = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-        T("账号星图", 15f, FontWeight.SemiBold)
-        T("密码存本机系统钥匙串，开同步时端到端加密同步，不备份 · 数据只在本机和你自己的私有 Gist / WebDAV", 12f, color = pal.secondary, modifier = Modifier.padding(top = 6.dp), align = TextAlign.Center)
       }
     }
   }
@@ -291,11 +473,11 @@ fun SettingsMain(go: (String) -> Unit) {
     PwSync.wipe(PwVault.allIds(), Sync.on)   // with sync on, the passwords go on the other devices too
     PwVault.deleteAll()   // 本机保存的密码 too (they were never in the restore point)
     Store.mutate("已清空") { it.copy(identities = emptyList(), accounts = emptyList()) }
-    Store.setKind(Store.kind); Store.pop()
+    Store.setKind(Store.kind); back()
   }
   pendingImport?.let { text ->
-    Confirm("导入备份？", "导入会替换现在的 ${Store.data.identities.size} 个身份和 ${Store.data.accounts.size} 个网站与 App。替换前的数据会先存一份，可以在设置里恢复。", "导入", { pendingImport = null }) {
-      if (Store.importBackup(text)) Store.popAll() else Store.show("这不是账号星图的备份文件")
+    Confirm("导入备份？", "导入会替换现在的 ${Store.data.identities.size} 个身份和 ${Store.data.accounts.size} 个网站与 App。替换前的数据会先存一份，可以在「备份与恢复」里换回来。", "导入", { pendingImport = null }) {
+      if (Store.importBackup(text)) back() else Store.show("这不是账号星图的备份文件")
     }
   }
   if (askExport) ExportDialog({ askExport = false }) { text ->
@@ -304,10 +486,10 @@ fun SettingsMain(go: (String) -> Unit) {
   }
   encImport?.let { env -> BackupPasswordDialog(env, { encImport = null }) { plain -> encImport = null; importPlain(plain) } }
   if (askDemo) Confirm("载入示例数据？", "会加入几个虚构的邮箱、手机号和 App，都带示例标记，「清除示例数据」只会删掉它们。", "载入", { askDemo = false }) {
-    Store.loadDemo(); Store.pop()
+    Store.loadDemo(); back()
   }
   if (askRestore) Confirm(Store.restoreTitle() ?: "恢复数据", "会把数据换回那时的样子。现在的数据也会先存一份，可以再换回来。", "恢复", { askRestore = false }) {
-    Store.restore(); Store.pop()
+    Store.restore(); back()
   }
 }
 
@@ -315,7 +497,7 @@ fun SettingsMain(go: (String) -> Unit) {
 @Composable
 fun OrderPage(back: () -> Unit) {
   Column {
-    SheetBar("设置", "卡片顺序", null, onLeft = back, leftIcon = true)
+    SheetBar("我的", "卡片顺序", null, onLeft = back, leftIcon = true)
     FormScroll {
       // the hint goes under the last group that has cards
       val last = listOf("login", "phone", "email").firstOrNull { t -> Store.data.identities.any { it.type == t } }
@@ -454,7 +636,7 @@ fun SyncPage(back: () -> Unit) {
     davPick = Sync.DAV_PRESETS.firstOrNull { it.url.isNotEmpty() && it.url == u }?.id ?: if (s.provider == "webdav") "custom" else ""
   }
   Column {
-    SheetBar("设置", "加密同步", null, onLeft = back, leftIcon = true)
+    SheetBar("我的", "加密同步", null, onLeft = back, leftIcon = true)
     FormScroll {
       if (Sync.on) {
         FormGroup {

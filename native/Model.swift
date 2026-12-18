@@ -422,6 +422,11 @@ struct AtlasData: Codable {
   /// whose list changed last. Older clients drop both keys (their list is just the defaults).
   var categories: [String]? = nil
   var categoriesAt: Double? = nil
+  /// 3.0 头像与昵称: the nickname and the built-in avatar ("e:<codepoint>", nil = first letter of the name), synced
+  /// like the category list (one value, one stamp, the side that changed it last wins). Omitted when empty;
+  /// profileAt alone means it was cleared. A photo never goes in here: it stays on its device (Avatar.swift).
+  var profile: MeProfile? = nil
+  var profileAt: Double? = nil
   init(identities: [Identity] = [], accounts: [Account] = [], deleted: [String: Double] = [:], demo: Bool? = nil, categories: [String]? = nil) {
     self.identities = identities; self.accounts = accounts; self.deleted = deleted; self.demo = demo; self.categories = categories
   }
@@ -438,6 +443,24 @@ struct AtlasData: Codable {
     demo = try? c.decode(Bool.self, forKey: .demo)
     categories = try? c.decode([String].self, forKey: .categories)
     categoriesAt = try? c.decode(Double.self, forKey: .categoriesAt)
+    profile = (try? c.decode(MeProfile.self, forKey: .profile))?.normalized
+    profileAt = try? c.decode(Double.self, forKey: .profileAt)
+  }
+}
+
+/// the synced part of 头像与昵称 (see AtlasData.profile)
+struct MeProfile: Codable, Equatable {
+  var name: String? = nil
+  var avatar: String? = nil
+  static let nameMax = 16
+  var nameText: String { (name ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+  /// only a built-in emoji is synced; anything else reads as "" (the first letter)
+  var avatarID: String { if let a = avatar, a.hasPrefix("e:"), a.count > 2 { return a } else { return "" } }
+  /// what goes in the file: nil when there is nothing to say
+  var normalized: MeProfile? {
+    let n = String(nameText.prefix(MeProfile.nameMax)), a = avatarID
+    if n.isEmpty && a.isEmpty { return nil }
+    return MeProfile(name: n.isEmpty ? nil : n, avatar: a.isEmpty ? nil : a)
   }
 }
 
@@ -726,6 +749,7 @@ final class Store {
     // 2.4 (atlas.prev.json above is still the untouched copy): Apple login cards become their email /
     // phone, silently and losslessly. Duplicates are merged only after the user says yes, asked once.
     migrate24()
+    migrateProfile()
     if hasReal && UserDefaults.standard.string(forKey: "atlas.merge24") != "no" { mergeAsk = dupCount24(data) }
     activeID = deck.first?.id
     flushPw()   // a delete whose 撤销 window was cut short by quitting the app
@@ -783,8 +807,34 @@ final class Store {
     if let message { show(message, action: undo ? "撤销" : nil) { [weak self] in self?.undo() } }
   }
   func undo() {
-    guard let s = undoSnap else { return }
+    guard var s = undoSnap else { return }
+    // 撤销 never takes back a 头像与昵称 change made since (that has its own stamp)
+    s.profile = data.profile; s.profileAt = data.profileAt
     data = s; save()
+  }
+
+  // MARK: 3.0 头像与昵称 (Avatar.swift): the nickname and built-in avatar are synced; a photo stays on this device
+  var profile: MeProfile { data.profile ?? MeProfile() }
+  /// saves the nickname and the built-in avatar ("" = first letter) with a new stamp, so the other devices take it
+  func setProfile(name: String, avatar: String) {
+    let p = MeProfile(name: name, avatar: avatar).normalized
+    guard p != data.profile?.normalized else { return }
+    mutate(nil, undo: false) { s in s.profile = p; s.profileAt = nowMS() }
+  }
+  /// before 3.0 sync the nickname and avatar were kept in UserDefaults (me.name / me.avatar): moved into the data
+  /// once, stamped as old (1 ms) so a profile another device already synced wins over it. "photo" becomes the
+  /// local switch (Profile.photoKey) and leaves the synced avatar empty.
+  private func migrateProfile() {
+    let d = UserDefaults.standard
+    guard !d.bool(forKey: "me.migrated") else { return }
+    d.set(true, forKey: "me.migrated")
+    let name = d.string(forKey: "me.name") ?? "", av = d.string(forKey: "me.avatar") ?? ""
+    if av == "photo" { d.set(true, forKey: "me.photo") }
+    d.removeObject(forKey: "me.name"); d.removeObject(forKey: "me.avatar")
+    guard data.profile == nil, data.profileAt == nil, let p = MeProfile(name: name, avatar: av).normalized else { return }
+    var x = data
+    x.profile = p; x.profileAt = 1
+    data = x; remember(); persist()
   }
 
   /// deletes entries with 撤销. Their saved passwords stay in the Keychain until the 撤销 can no longer happen,
@@ -1163,6 +1213,7 @@ final class Store {
     var sample = Identity(type: "email", value: "me@example.com", label: "示例邮箱", color: COLORS[0])
     sample.demo = true
     data = AtlasData(identities: [sample], categories: realSnap?.categories)
+    data.profile = realSnap?.profile; data.profileAt = realSnap?.profileAt
     remember()
     setKind("email", focus: sample.id)
     tourFirstRun = firstRun

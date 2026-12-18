@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountTree
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.ViewCarousel
 import androidx.compose.material3.Icon
@@ -111,6 +112,7 @@ open class MainActivity : FragmentActivity() {
     // No forced refresh-rate mode: the system's adaptive rate (60/90/120 Hz) is left alone, which saves
     // battery and avoids mode-switch hitches on some ROMs. Smoothness comes from the animations instead.
     Store.init(applicationContext)
+    Avatars.init(applicationContext)
     // own card pictures: which are here, and the ones no card points at any more are deleted (only at launch, so 撤销 works)
     CardPics.init(applicationContext, picIds(Store.realData()))
     AppLock.init(applicationContext)
@@ -128,11 +130,11 @@ open class MainActivity : FragmentActivity() {
     if (Store.recovered) Store.scope.launch { kotlinx.coroutines.delay(1000); Store.show("数据文件读取出错，已恢复到上次能打开的版本") }
     // launch extras used by the CI emulator screenshots
     intent?.getStringExtra("atlasTheme")?.let { Store.putTheme(it) }
-    val startTab = intent?.getIntExtra("atlasTab", 0) ?: 0
+    // "settings" (an old CI route) is the 我的 tab now
+    val startTab = if (intent?.getStringExtra("atlasRoute") == "settings") 3 else intent?.getIntExtra("atlasTab", 0) ?: 0
     when (intent?.getStringExtra("atlasRoute")) {
       "picker" -> Store.push(Route.Picker(Store.active?.id))
       "identity" -> Store.active?.let { Store.push(Route.IdentityR(it.id)) }
-      "settings" -> Store.push(Route.Settings)
       "new" -> Store.push(Route.NewIdentity("email"))
     }
     // the overlay only on a real cold start: not with the 应用锁 on (lock screen first), not with animations off,
@@ -177,12 +179,14 @@ fun AtlasRoot(startTab: Int) {
   var snap by remember { mutableStateOf<ImageBitmap?>(null) }
   val reveal = remember { Animatable(0f) }
   val scope = rememberCoroutineScope()
+  // 3.0, like iOS 减弱动态效果: with animations off the old theme fades out in place instead of the circle
+  val calmFx = remember { Splash.reduceMotion(view.context) }
   ThemeFX.request = { t ->
     if (snap == null) scope.launch {
       snap = runCatching { layer.toImageBitmap() }.getOrNull()
       Store.putTheme(t)
       reveal.snapTo(0f)
-      reveal.animateTo(1f, tween(550, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)))
+      reveal.animateTo(1f, if (calmFx) tween(300) else tween(550, easing = CubicBezierEasing(0.4f, 0f, 0.2f, 1f)))
       snap = null
     }
   }
@@ -232,6 +236,7 @@ fun AtlasRoot(startTab: Int) {
         BackHandler(enabled = AppLock.blocking) { (view.context as? android.app.Activity)?.moveTaskToBack(true) }
         snap?.let { img ->
           Canvas(Modifier.fillMaxSize().clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) {}) {
+            if (calmFx) { drawImage(img, alpha = 1f - reveal.value); return@Canvas }
             val o = ThemeFX.origin.takeIf { it != Offset.Zero } ?: Offset(size.width / 2, 60f)
             val maxR = hypot(max(o.x, size.width - o.x), max(o.y, size.height - o.y)) + 4
             val r = 0.5f + (maxR - 0.5f) * reveal.value
@@ -248,11 +253,13 @@ private val TabEase = CubicBezierEasing(0.32f, 0.72f, 0f, 1f)
 
 @Composable
 fun Shell(startTab: Int) {
-  var tab by remember { mutableIntStateOf(startTab.coerceIn(0, 2)) }
+  var tab by remember { mutableIntStateOf(startTab.coerceIn(0, 3)) }
   val hap = haptics()
   val sheetUp = Store.routes.isNotEmpty()
   val backScale by animateFloatAsState(if (sheetUp) 0.94f else 1f, calm(), label = "back")
   LaunchedEffect(Unit) { Tour.requestTab = { t -> if (t != tab) tab = t } }
+  // 3.0: another part of the app asks for a tab (the 应用锁 tip opens 我的)
+  LaunchedEffect(Store.tabRequest) { Store.tabRequest?.let { t -> Store.popAll(); tab = t.coerceIn(0, 3); Store.tabRequest = null } }
   BackHandler(enabled = sheetUp) { Store.pop() }
   // Liquid Glass (Android 13+; 2.9.1: Android 12 crashed with the backdrop layers): the pages are what the tab bar sees through, the whole shell is what sheets see through
   // Before Android 13 no GraphicsLayer is made at all, so the sheets draw exactly as in 2.4 (an Android 11
@@ -270,7 +277,8 @@ fun Shell(startTab: Int) {
       // side you came from and fades in (300 ms) while the old one slides the other way and fades out (220 ms; the
       // 关系图 fades out faster, see below);
       // only the two pages' layers move (offset + alpha), the tab bar's glass keeps sampling them as before.
-      // Animations off (开发者选项 / 无障碍): switches instantly. As before, a page is composed only while shown.
+      // Animations off (开发者选项 / 无障碍): no slide, but still a short cross-fade (3.0, like iOS 减弱动态效果), so the
+      // page never jumps in one frame. As before, a page is composed only while shown.
       val ctx = LocalContext.current
       val still = remember { Splash.reduceMotion(ctx) }
       val slide = with(LocalDensity.current) { 28.dp.roundToPx() }
@@ -285,7 +293,7 @@ fun Shell(startTab: Int) {
           // map's cards. The map now drops out quickly (fast-start curve, 120 ms) and still slides as before; the
           // incoming page and every other tab pair are unchanged.
           val out = if (initialState == 2) fadeOut(tween(120, easing = LinearOutSlowInEasing)) else fadeOut(tween(200))
-          val move = if (still) EnterTransition.None togetherWith ExitTransition.None
+          val move = if (still) fadeIn(tween(150)) togetherWith fadeOut(tween(150))
             else (slideInHorizontally(tween(300, easing = TabEase)) { d * slide } + fadeIn(tween(260, easing = LinearOutSlowInEasing))) togetherWith
               (slideOutHorizontally(tween(220, easing = FastOutLinearInEasing)) { -d * slide } + out)
           move using SizeTransform(clip = false)
@@ -293,7 +301,7 @@ fun Shell(startTab: Int) {
         label = "tabs",
       ) { k ->
         Box(Modifier.fillMaxSize()) {
-          when (k) { 0 -> WalletScreen(); 1 -> SitesScreen(); else -> MapScreen() }
+          when (k) { 0 -> WalletScreen(); 1 -> SitesScreen(); 2 -> MapScreen(); else -> MeScreen() }
         }
       }
      }
@@ -318,7 +326,8 @@ fun Glow() {
 
 @Composable
 fun TabBar(tab: Int, backdrop: Backdrop?, modifier: Modifier, onTab: (Int) -> Unit) {
-  val items = listOf(Triple("卡包", Icons.Filled.ViewCarousel, 0), Triple("全部 App", Icons.Filled.Apps, 1), Triple("关系图", Icons.Filled.AccountTree, 2))
+  val items = listOf(Triple("卡包", Icons.Filled.ViewCarousel, 0), Triple("全部 App", Icons.Filled.Apps, 1), Triple("关系图", Icons.Filled.AccountTree, 2),
+    Triple("我的", Icons.Filled.AccountCircle, 3))
   @Composable fun Item(name: String, icon: androidx.compose.ui.graphics.vector.ImageVector, k: Int, m: Modifier) {
     val on = tab == k
     Column(m.clickable(remember { androidx.compose.foundation.interaction.MutableInteractionSource() }, null) { onTab(k) },
@@ -449,7 +458,7 @@ fun SheetHost(r: Route) {
     is Route.EditIdentity -> IdentityForm(Store.identity(r.id), "email", COLORS[0])
     is Route.EditAccount -> Store.account(r.id)?.let { AccountForm(it) }
     is Route.Picker -> PickerSheet(r.preset)
-    Route.Settings -> SettingsSheet()
+    Route.Profile -> ProfileEditor()
     Route.Share -> ShareSheet()
     Route.Categories -> CategoriesPage(null)
     is Route.PwBatch -> PwBatchSheet(r.ids)

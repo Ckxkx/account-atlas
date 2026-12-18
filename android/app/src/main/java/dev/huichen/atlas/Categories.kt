@@ -59,7 +59,7 @@ fun CategoriesPage(back: (() -> Unit)?) {
   val all = Store.cats
   val counts = Store.data.accounts.groupingBy { it.category }.eachCount()
   Column {
-    if (back != null) SheetBar("设置", "分类管理", null, onLeft = back, leftIcon = true)
+    if (back != null) SheetBar("我的", "分类管理", null, onLeft = back, leftIcon = true)
     else SheetBar(null, "分类管理", "完成") { Store.pop() }
     FormScroll {
       CategoryList(all.dropLast(1), counts, { renaming = it }, { deleting = it })

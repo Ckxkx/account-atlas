@@ -673,9 +673,9 @@ private struct MeOut: View {
 private struct MeHero: View {
   @Environment(Store.self) var store
   let share: () -> Void
-  @AppStorage(Profile.nameKey) var name = ""
   @State var editing = false
   var body: some View {
+    let name = store.profile.nameText
     let d = store.realData
     let ids = d.identities.filter { !$0.isDemo }
     let accs = d.accounts.filter { $0.demo != true }
@@ -745,7 +745,7 @@ private struct MeHero: View {
     .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
     .environment(\.colorScheme, .dark)
-    .sheet(isPresented: $editing) { ProfileEditor().presentationDetents([.large]) }
+    .sheet(isPresented: $editing) { ProfileEditor().environment(store).presentationDetents([.large]) }
   }
   var bar: some View { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 26).padding(.horizontal, 14) }
   func num(_ n: String, _ l: String) -> some View {

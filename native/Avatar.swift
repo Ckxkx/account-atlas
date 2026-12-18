@@ -3,14 +3,16 @@ import UIKit
 import ImageIO
 import PhotosUI
 
-// MARK: - 3.0 头像与昵称: no account needed. The nickname and the choice of avatar live on this device
-// (UserDefaults); a photo is kept as Documents/avatar.jpg and never leaves the phone. The built-in avatars are
-// animated emoji from Google Noto Emoji (CC BY 4.0), bundled as small animated WebP in avatars/.
+// MARK: - 3.0 头像与昵称: no account needed. The nickname and the built-in avatar ("e:<codepoint>", "" = the
+// first letter of the name) live in the synced data (AtlasData.profile, Store.setProfile), so they follow the user
+// to their other devices. A photo is this device's own: Documents/avatar.jpg plus a local switch (photoKey); the
+// synced avatar underneath is left as it was, so other devices are unaffected. (Before sync, me.name / me.avatar in
+// UserDefaults held both; Store.migrateProfile moves them over once.) The built-in avatars are animated emoji from
+// Google Noto Emoji (CC BY 4.0), bundled as small animated WebP in avatars/.
 
 enum Profile {
-  static let nameKey = "me.name"
-  /// "e:<codepoint>" = a built-in animated emoji, "photo" = Documents/avatar.jpg, "" = the first letter of the name
-  static let avatarKey = "me.avatar"
+  /// this device shows its own photo instead of the synced avatar
+  static let photoKey = "me.photo"
   static let revKey = "me.avatarRev"
   static let nameMax = 16
   static let emojis = ["1f60a", "1f970", "1f60b", "1f60e", "1f929", "1f973", "1f917", "1f63a",
@@ -23,8 +25,18 @@ enum Profile {
     return UIImage(cgImage: c)
   }
   static var photoURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("avatar.jpg") }
-  static func photo() -> UIImage? { UIImage(contentsOfFile: photoURL.path) }
-  /// square-cropped, 480 px, JPEG
+  /// a photo picked in the editor, until 完成
+  static var draftURL: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("avatar.new.jpg") }
+  static func photo(_ url: URL = Profile.photoURL) -> UIImage? { UIImage(contentsOfFile: url.path) }
+  /// the picked photo becomes the avatar photo
+  static func commitDraft() -> Bool {
+    let fm = FileManager.default
+    guard fm.fileExists(atPath: draftURL.path) else { return fm.fileExists(atPath: photoURL.path) }
+    _ = try? fm.removeItem(at: photoURL)
+    return (try? fm.moveItem(at: draftURL, to: photoURL)) != nil
+  }
+  static func dropDraft() { try? FileManager.default.removeItem(at: draftURL) }
+  /// square-cropped, 480 px, JPEG (into the draft file)
   static func savePhoto(_ img: UIImage) -> Bool {
     let s = min(img.size.width, img.size.height)
     guard s > 0 else { return false }
@@ -33,7 +45,7 @@ enum Profile {
       img.draw(in: CGRect(x: -(img.size.width - s) / 2 * k, y: -(img.size.height - s) / 2 * k, width: img.size.width * k, height: img.size.height * k))
     }
     guard let d = out.jpegData(compressionQuality: 0.85) else { return false }
-    return (try? d.write(to: photoURL, options: [.atomic, .completeFileProtection])) != nil
+    return (try? d.write(to: draftURL, options: [.atomic, .completeFileProtection])) != nil
   }
 }
 
@@ -69,25 +81,39 @@ final class EmojiPlayer: UIView {
   }
 }
 
+/// what the editor shows before 完成
+struct AvatarDraft: Equatable {
+  var name: String
+  var avatar: String
+  var photo: Bool
+  var draftPhoto: Bool
+}
+
 /// the user's avatar in a circle. `still` draws a plain image (for ImageRenderer, which can't play UIKit views).
+/// Reads the synced profile and this device's photo switch; the editor passes its draft instead.
 struct AvatarView: View {
-  @AppStorage(Profile.nameKey) var name = ""
-  @AppStorage(Profile.avatarKey) var avatar = ""
+  @Environment(Store.self) var store
+  @AppStorage(Profile.photoKey) var usePhoto = false
   @AppStorage(Profile.revKey) var rev = 0
   var size: CGFloat
   var still = false
+  var draft: AvatarDraft? = nil
   var body: some View {
+    let name = draft?.name ?? store.profile.nameText
+    let avatar = draft?.avatar ?? store.profile.avatarID
+    let photo = draft?.photo ?? usePhoto
+    let img: UIImage? = photo ? Profile.photo(draft?.draftPhoto == true ? Profile.draftURL : Profile.photoURL) : nil
     ZStack {
       Circle().fill(LinearGradient(colors: [Color(hex: "#7d7aff"), Color(hex: "#ff6fb1")], startPoint: .topLeading, endPoint: .bottomTrailing))
-      if avatar.hasPrefix("e:") {
+      if let img {
+        Image(uiImage: img).resizable().scaledToFill().id(rev)
+      } else if avatar.hasPrefix("e:") {
         let code = String(avatar.dropFirst(2))
         Circle().fill(.white.opacity(0.16))
         Group {
           if still, let img = Profile.firstFrame(code) { Image(uiImage: img).resizable().scaledToFit() }
           else { AnimatedEmoji(code: code) }
         }.frame(width: size * 0.74, height: size * 0.74)
-      } else if avatar == "photo", let img = Profile.photo() {
-        Image(uiImage: img).resizable().scaledToFill().id(rev)
       } else if let ch = name.trimmingCharacters(in: .whitespaces).first {
         Text(String(ch)).font(.system(size: size * 0.44, weight: .bold, design: .rounded)).foregroundStyle(.white)
       } else {
@@ -101,12 +127,17 @@ struct AvatarView: View {
 }
 
 /// 编辑头像和昵称
+/// 3.0 sync: the choice is a draft until 完成 (one sync write, not one per tap); a picked photo waits in avatar.new.jpg
 struct ProfileEditor: View {
   @Environment(\.dismiss) var dismiss
-  @AppStorage(Profile.nameKey) var name = ""
-  @AppStorage(Profile.avatarKey) var avatar = ""
+  @Environment(Store.self) var store
+  @AppStorage(Profile.photoKey) var usePhoto = false
   @AppStorage(Profile.revKey) var rev = 0
   @State var draft = ""
+  @State var avatar = ""
+  @State var photo = false
+  @State var draftPhoto = false
+  @State var draftRev = 0
   @State var pick: PhotosPickerItem? = nil
   @State var error = ""
   @FocusState var typing: Bool
@@ -116,7 +147,8 @@ struct ProfileEditor: View {
     NavigationStack {
       ScrollView {
         VStack(spacing: 22) {
-          AvatarView(size: 104)
+          AvatarView(size: 104, draft: AvatarDraft(name: draft, avatar: avatar, photo: photo, draftPhoto: draftPhoto))
+            .id(draftRev)
             .shadow(color: .black.opacity(0.18), radius: 14, y: 6)
             .padding(.top, 8)
             .animation(Motion.snappy, value: avatar)
@@ -130,8 +162,8 @@ struct ProfileEditor: View {
             Text("动态头像").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 4)
             LazyVGrid(columns: cols, spacing: 10) {
               ForEach(Profile.emojis, id: \.self) { c in
-                let on = avatar == "e:" + c
-                Button { withAnimation(Motion.snappy) { avatar = "e:" + c } } label: {
+                let on = !photo && avatar == "e:" + c
+                Button { withAnimation(Motion.snappy) { avatar = "e:" + c; photo = false } } label: {
                   AnimatedEmoji(code: c).frame(width: 44, height: 44).frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
                     .background(on ? Color.accentColor.opacity(0.14) : Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(on ? Color.accentColor : .clear, lineWidth: 2))
@@ -141,16 +173,16 @@ struct ProfileEditor: View {
           }
           VStack(spacing: 0) {
             PhotosPicker(selection: $pick, matching: .images) {
-              row("photo.on.rectangle", "从相册选一张", avatar == "photo")
+              row("photo.on.rectangle", "从相册选一张", photo)
             }
             Divider().padding(.leading, 48)
-            Button { withAnimation(Motion.snappy) { avatar = "" } } label: {
-              row("textformat", "用名字的第一个字", avatar == "")
+            Button { withAnimation(Motion.snappy) { avatar = ""; photo = false } } label: {
+              row("textformat", "用名字的第一个字", !photo && avatar == "")
             }
           }
           .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
           if !error.isEmpty { Text(error).font(.footnote).foregroundStyle(.red) }
-          Text("头像和昵称只存在这台设备上，照片不会上传。动态表情来自 Google Noto Emoji（CC BY 4.0）。")
+          Text("昵称和动态头像会通过加密同步带到你的其他设备；照片只存在这台设备上，不会上传。动态表情来自 Google Noto Emoji（CC BY 4.0）。")
             .font(.system(size: 12)).foregroundStyle(.secondary).multilineTextAlignment(.center).padding(.horizontal, 8)
         }
         .padding(.horizontal, 20).padding(.bottom, 30)
@@ -159,20 +191,27 @@ struct ProfileEditor: View {
       .background(Color(.systemGroupedBackground))
       .navigationTitle("头像与昵称").navigationBarTitleDisplayMode(.inline)
       .toolbar {
-        ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+        ToolbarItem(placement: .cancellationAction) { Button("取消") { Profile.dropDraft(); dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          Button("完成") { name = draft.trimmingCharacters(in: .whitespacesAndNewlines); dismiss() }.bold()
+          Button("完成") {
+            let keep = photo && (draftPhoto ? Profile.commitDraft() : FileManager.default.fileExists(atPath: Profile.photoURL.path))
+            if keep && draftPhoto { rev += 1 }
+            usePhoto = keep
+            store.setProfile(name: draft.trimmingCharacters(in: .whitespacesAndNewlines), avatar: avatar)
+            Profile.dropDraft()
+            dismiss()
+          }.bold()
         }
       }
-      .onAppear { draft = name }
+      .onAppear { draft = store.profile.nameText; avatar = store.profile.avatarID; photo = usePhoto }
       .onChange(of: pick) { _, item in
         guard let item else { return }
         Task {
           let data = try? await item.loadTransferable(type: Data.self)
           await MainActor.run {
             if let data, let img = UIImage(data: data), Profile.savePhoto(img) {
-              rev += 1; error = ""
-              withAnimation(Motion.snappy) { avatar = "photo" }
+              draftPhoto = true; draftRev += 1; error = ""
+              withAnimation(Motion.snappy) { photo = true }
             } else { error = "这张照片读不出来，换一张试试。" }
             pick = nil
           }

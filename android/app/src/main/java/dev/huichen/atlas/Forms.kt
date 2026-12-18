@@ -117,7 +117,7 @@ fun FormGroup(header: String? = null, footer: String? = null, clear: Boolean = f
 }
 
 @Composable
-fun Divider() { Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(pal.stroke)) }
+fun Divider(inset: Int = 16) { Box(Modifier.fillMaxWidth().padding(start = inset.dp).height(0.5.dp).background(pal.stroke)) }
 
 @Composable
 fun Field(value: String, onChange: (String) -> Unit, hint: String, kb: KeyboardType = KeyboardType.Text, lines: Int = 1, size: Float = 17f, weight: FontWeight = FontWeight.Normal, color: Color? = null, raw: Boolean = false) {

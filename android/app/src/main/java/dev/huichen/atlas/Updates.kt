@@ -157,7 +157,7 @@ fun UpdateDialog() {
 fun UpdatePage(back: () -> Unit) {
   LaunchedEffect(Unit) { Updater.checkPage() }
   Column {
-    SheetBar("设置", "软件更新", null, onLeft = back, leftIcon = true)
+    SheetBar("我的", "软件更新", null, onLeft = back, leftIcon = true)
     FormScroll {
       UpdateHeader()
       UpdateStatus(Updater.screen)
