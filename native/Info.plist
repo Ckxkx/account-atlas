@@ -24,6 +24,7 @@
   <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
   <key>UIViewControllerBasedStatusBarAppearance</key><true/>
   <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+  <key>NSPhotoLibraryAddUsageDescription</key><string>把分享卡片和星图年报保存到相册</string>
   <key>NSFaceIDUsageDescription</key><string>用于解锁账号星图、查看完整账号和保存在本机的密码</string>
   <key>ITSAppUsesNonExemptEncryption</key><false/>
   <!-- http:// only for WebDAV on a LAN NAS (IP / .local / single-label host); every public host stays https-only -->

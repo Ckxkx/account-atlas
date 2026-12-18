@@ -119,6 +119,8 @@ struct RootView: View {
     .sensoryFeedback(.selection, trigger: tab)
     .modifier(TabBarGlass())
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
+    // a full-screen cover (年报) can leave its own style on the window: put the user's theme back when it closes
+    .onChange(of: store.yearReport == nil) { _, closed in if closed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ThemeFX.apply(store.theme) } } }
     .sheet(item: Binding(get: { store.route }, set: { r in store.route = r })) { r in sheet(r) }
     .fullScreenCover(isPresented: yearShown) { yearCover }
     // an old route to the 设置 sheet, or a tip asking for it, shows the 我的 tab instead
@@ -399,9 +401,12 @@ struct TabContentEnter: ViewModifier {
     // CPU render (a frame or so) but it is a frozen picture of exactly what was on screen.
     let snapOpt: UIView? = key.flatMap { w -> UIView? in
       let f = UIGraphicsImageRendererFormat(for: w.traitCollection); f.opaque = true
+      var drew = false
       let img = UIGraphicsImageRenderer(bounds: w.bounds, format: f).image { _ in
-        _ = w.drawHierarchy(in: w.bounds, afterScreenUpdates: false)
+        drew = w.drawHierarchy(in: w.bounds, afterScreenUpdates: false)
       }
+      // 3.0.1: a failed draw leaves an all-black opaque picture; use the system snapshot instead of flashing black
+      guard drew else { return nil }
       let v = UIImageView(image: img); v.contentMode = .scaleToFill
       return v
     } ?? key?.snapshotView(afterScreenUpdates: false)
@@ -465,11 +470,16 @@ struct TabContentEnter: ViewModifier {
   /// Keeps windows in sync with the stored theme (launch, external changes). No-op when equal.
   static func apply(_ theme: String) {
     let st = style(theme)
-    appWindows().forEach {
-      if $0.overrideUserInterfaceStyle != st { $0.overrideUserInterfaceStyle = st }
-      // the window itself under everything: the page colour (Glow's base), never the default black
-      if $0.backgroundColor != pageColor { $0.backgroundColor = pageColor }
-    }
+    appWindows().forEach { if $0.overrideUserInterfaceStyle != st { $0.overrideUserInterfaceStyle = st } }
+    // the app's own window under everything: the page colour (Glow's base), never the default black.
+    // 3.0.1: only that window. 3.0 painted every window in the scene, and that includes the system's full-screen
+    // text-effects / keyboard windows that sit above the app and must stay clear: after a theme switch the whole
+    // screen went black (深色) or grey (浅色).
+    appWindows().filter(isPageWindow).forEach { if $0.backgroundColor != pageColor { $0.backgroundColor = pageColor } }
+  }
+  private static func isPageWindow(_ w: UIWindow) -> Bool {
+    let n = NSStringFromClass(type(of: w))
+    return w.windowLevel == .normal && w.rootViewController != nil && !n.contains("TextEffects") && !n.contains("Keyboard") && !n.contains("Remote")
   }
   /// the plain page colour (Glow's base): black in dark, #f2f2f7 in light
   static let pageColor = UIColor { $0.userInterfaceStyle == .dark ? .black : UIColor(red: 0xf2 / 255, green: 0xf2 / 255, blue: 0xf7 / 255, alpha: 1) }

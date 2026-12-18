@@ -1,5 +1,6 @@
 import SwiftUI
 import UIKit
+import Photos
 
 // MARK: - 2.5 分享我的星图: a card image of which apps the user has, grouped by identity. By default no
 // email, number, QQ or 微信号 appears on it at all; the user picks which identities go in.
@@ -32,6 +33,11 @@ struct ShareSheet: View {
         }
         .listRowBackground(Color.clear)
         Section {
+          Button { if let img = image { ImageShare.save(img, store: store) } } label: {
+            Label("保存到相册", systemImage: "square.and.arrow.down")
+          }.disabled(image == nil || picked.isEmpty)
+        }
+        Section {
           Toggle("隐藏所有账号", isOn: $hide.animation(Motion.smooth))
           Toggle("显示头像和昵称", isOn: $showMe.animation(Motion.smooth))
         } footer: { Text("打开时卡片上只有身份的种类和数量，不出现任何邮箱、手机号、QQ 号或微信号。") }
@@ -61,11 +67,10 @@ struct ShareSheet: View {
       .toolbar {
         ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
         ToolbarItem(placement: .confirmationAction) {
-          if let img = image, !picked.isEmpty {
-            ShareLink(item: Image(uiImage: img), preview: SharePreview("我的账号星图", image: Image(uiImage: img))) { Text("分享").bold() }
-          } else {
-            Text("分享").foregroundStyle(.tertiary)
-          }
+          // 3.0.1: the picture itself (UIImage) goes to the share sheet, so it offers 存储图像 and apps get an image,
+          // not a PNG file that only 存储到文件 could take
+          Button { if let img = image { ImageShare.present(img) } } label: { Text("分享").bold() }
+            .disabled(image == nil || picked.isEmpty)
         }
       }
       .onAppear { if !ready { chosen = Set(withApps.map(\.id)); ready = true } }
@@ -251,5 +256,42 @@ struct ShareCard: View {
       Text("\(n)").font(.system(size: 15, weight: .bold, design: .rounded)).foregroundStyle(fg)
       Text("个").font(.system(size: 11, weight: .medium)).foregroundStyle(sub)
     }.padding(.vertical, 9)
+  }
+}
+
+
+/// 3.0.1: sharing and saving a rendered picture. The share sheet gets the UIImage itself (存储图像, 微信 as a photo);
+/// 保存到相册 adds it straight to Photos (add-only access, asked the first time).
+@MainActor enum ImageShare {
+  static func present(_ img: UIImage) {
+    guard let top = topController() else { return }
+    let vc = UIActivityViewController(activityItems: [img], applicationActivities: nil)
+    if let pop = vc.popoverPresentationController {
+      pop.sourceView = top.view
+      pop.sourceRect = CGRect(x: top.view.bounds.midX, y: top.view.bounds.maxY - 40, width: 1, height: 1)
+      pop.permittedArrowDirections = []
+    }
+    top.present(vc, animated: true)
+  }
+  static func save(_ img: UIImage, store: Store) {
+    PHPhotoLibrary.requestAuthorization(for: .addOnly) { st in
+      guard st == .authorized || st == .limited else {
+        Task { @MainActor in store.show("没有相册权限：设置 › 账号星图 › 照片 里允许添加") }
+        return
+      }
+      PHPhotoLibrary.shared().performChanges({ PHAssetChangeRequest.creationRequestForAsset(from: img) }) { ok, _ in
+        Task { @MainActor in
+          store.show(ok ? "已保存到相册" : "没保存成功，再试一次")
+          if ok { UINotificationFeedbackGenerator().notificationOccurred(.success) }
+        }
+      }
+    }
+  }
+  static func topController() -> UIViewController? {
+    let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+    let win = scenes.flatMap(\.windows).first(where: \.isKeyWindow) ?? scenes.first?.windows.first
+    var c = win?.rootViewController
+    while let p = c?.presentedViewController, !p.isBeingDismissed { c = p }
+    return c
   }
 }

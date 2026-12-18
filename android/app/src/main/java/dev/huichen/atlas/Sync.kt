@@ -443,6 +443,15 @@ object Sync {
   private fun saved(c: SyncConf, pass: String?) =
     SavedConn(c.provider ?: "github", c.token, pass, c.salt, c.key, c.url, c.user, c.gistId, nowMS().toLong())
 
+  /** 3.0.1 查看同步密码: the 同步密码 this device keeps for the connection in use (saved with it when sync was turned
+   *  on here); null when it was set up before 2.9 or reconnected without it. */
+  fun storedPass(): String? {
+    val c = conf ?: return null
+    val id = SavedConns.idOf(c.provider ?: "github", c.url, c.user, c.gistId, c.token)
+    val s = SavedConns.all().firstOrNull { it.id == id } ?: return null
+    return s.pass?.takeIf { it.isNotEmpty() && (s.salt == null || s.salt == c.salt) }
+  }
+
   /** 关闭同步: this device stops syncing, the connection is remembered (已保存的连接) */
   fun disable() {
     conf?.let { SavedConns.remember(saved(it, null)) }

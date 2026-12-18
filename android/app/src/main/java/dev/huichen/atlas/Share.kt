@@ -66,19 +66,16 @@ fun ShareSheet() {
   var chosen by remember { mutableStateOf(withApps.map { it.id }.toSet()) }
   var busy by remember { mutableStateOf(false) }
   val hap = haptics()
-  fun share() {
+  // 3.0.1: 保存到相册 or 分享 the picture (a plain bitmap, see ShareImage)
+  fun share(save: Boolean = false) {
     if (busy) return
     busy = true
     scope.launch {
       runCatching {
-        val bmp = layer.toImageBitmap().asAndroidBitmap()
-        val file = withContext(Dispatchers.IO) {
-          val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-          File(dir, "账号星图-${LocalDate.now()}.png").also { f -> f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
-        }
-        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".share", file)
-        val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        AppLock.expectReturn(); ctx.startActivity(Intent.createChooser(send, "分享我的星图"))
+        val bmp = ShareImage.soft(layer.toImageBitmap())
+        val name = "账号星图-${LocalDate.now()}"
+        if (save) { if (ShareImage.save(ctx, bmp, name)) { hap(CONFIRM); Store.show("已保存到相册") } }
+        else ShareImage.share(ctx, bmp, name, "分享我的星图")
       }.onFailure { Store.show("图片没生成成功") }
       busy = false
     }
@@ -92,6 +89,9 @@ fun ShareSheet() {
         Box(Modifier.clip(RoundedCornerShape(28.dp)).drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }) {
           ShareCard(withApps.filter { it.id in chosen }, hideValues, rounded = false, showMe = showMe)
         }
+      }
+      FormGroup {
+        SettingRow(null, "保存到相册", color = if (chosen.isEmpty() || busy) pal.tertiary else pal.accent) { if (chosen.isNotEmpty()) share(save = true) }
       }
       FormGroup(null, "打开时卡片上只有身份的种类和数量，不出现任何邮箱、手机号、QQ 号或微信号。") {
         SettingRow(null, "隐藏所有账号", trailing = {

@@ -102,6 +102,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -123,6 +124,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -222,7 +224,7 @@ fun MeMain(go: (String) -> Unit) {
         Divider(54)
         Box {
           MeRow(Icons.Filled.Timer, "重新锁定", "#30b158", trailing = { T(AppLock.relockLabel(), 17f, color = pal.secondary) }) { relockMenu = true }
-          DropdownMenu(relockMenu, { relockMenu = false }, Modifier.align(Alignment.TopEnd)) {
+          RowMenu(relockMenu, { relockMenu = false }) {
             AppLock.RELOCK.forEach { (sec, n) -> DropdownMenuItem({ Text(if (sec == 0) "立即" else "离开 $n 后") }, { relockMenu = false; AppLock.setRelock(sec) }) }
           }
         }
@@ -232,7 +234,7 @@ fun MeMain(go: (String) -> Unit) {
     FormGroup("外观与整理") {
       Box {
         MeRow(Icons.Filled.Contrast, "外观", "#0a84ff", trailing = { T(mapOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统")[Store.theme] ?: "深色", 17f, color = pal.secondary) }) { themeMenu = true }
-        DropdownMenu(themeMenu, { themeMenu = false }, Modifier.align(Alignment.TopEnd)) {
+        RowMenu(themeMenu, { themeMenu = false }) {
           listOf("dark" to "深色", "light" to "浅色", "system" to "跟随系统").forEach { (k, n) ->
             DropdownMenuItem({ Text(n) }, { themeMenu = false; Store.putTheme(k) })
           }
@@ -242,7 +244,7 @@ fun MeMain(go: (String) -> Unit) {
       // 2.7 可更换图标 (launcher may take a few seconds to redraw the home-screen icon)
       Box {
         MeRow(Icons.Filled.Apps, "App 图标", "#ff9f0a", trailing = { T(AppIcon.options.toMap()[appIcon] ?: "星轨", 17f, color = pal.secondary) }) { iconMenu = true }
-        DropdownMenu(iconMenu, { iconMenu = false }, Modifier.align(Alignment.TopEnd)) {
+        RowMenu(iconMenu, { iconMenu = false }) {
           AppIcon.options.forEach { (k, n) ->
             DropdownMenuItem({ Text(n) }, { iconMenu = false; AppIcon.set(ctx, k); appIcon = AppIcon.current(ctx) })
           }
@@ -621,6 +623,7 @@ fun SyncPage(back: () -> Unit) {
   var busy by remember { mutableStateOf(false) }
   var error by remember { mutableStateOf("") }
   var askOff by remember { mutableStateOf(false) }
+  var shownPass by remember { mutableStateOf<String?>(null) }
   var askForget by remember { mutableStateOf<SavedConn?>(null) }
   var joining by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
@@ -652,6 +655,27 @@ fun SyncPage(back: () -> Unit) {
           }
           Divider()
           SettingRow(null, "立即同步", color = if (Sync.state == "syncing") pal.tertiary else pal.accent) { if (Sync.state != "syncing") Sync.runNow() }
+          Divider()
+          // 3.0.1: see the 同步密码 (to set up another device) after a fingerprint / face / screen-lock check
+          SettingRow(null, "查看同步密码", color = pal.accent) {
+            val act = ctx.fragmentActivity() ?: return@SettingRow
+            AppLock.require(act, "查看同步密码") {
+              val p = Sync.storedPass()
+              if (p != null) shownPass = p else Store.show("这台设备没有保存同步密码（开启得较早），可以在其他设备上查看")
+            }
+          }
+        }
+        shownPass?.let { p ->
+          if (!AppLock.blocking) GlassAlertDialog(onDismissRequest = { shownPass = null }, title = { Text("同步密码") },
+            text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(p, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } },
+            confirmButton = { TextButton({ shownPass = null }) { Text("好") } },
+            dismissButton = { TextButton({
+              val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+              val c = android.content.ClipData.newPlainText("同步密码", p)
+              c.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
+              runCatching { cm.setPrimaryClip(c) }
+              shownPass = null; Store.show("已拷贝同步密码")
+            }) { Text("拷贝") } })
         }
         FormGroup("网站密码", footer = "保存在本机的网站与 App 密码会先用同步密码加密，再单独存一份到你的同步空间，其他设备开同步后就能看到（网页版看不到）。查看和复制仍要验证指纹或锁屏密码。" +
           (if (unsynced > 0) "以前存的密码要逐个验证一次才能加入。" else "")) {
@@ -890,4 +914,14 @@ fun PasswordBox(value: String, onChange: (String) -> Unit, hint: String) {
   androidx.compose.material3.OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true,
     placeholder = { Text(hint) }, visualTransformation = PasswordVisualTransformation(),
     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))
+}
+
+
+/** 3.0.1: a settings row's choices (外观, App 图标, 重新锁定) open under the row's right edge, by the value they change,
+ *  like the iOS menus. Anchored on the whole row they opened at its left and covered the rows below. */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.RowMenu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+  Box(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp).size(1.dp)) {
+    DropdownMenu(expanded, onDismiss, offset = androidx.compose.ui.unit.DpOffset(0.dp, 2.dp), shape = RoundedCornerShape(14.dp), content = content)
+  }
 }

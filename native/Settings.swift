@@ -437,6 +437,7 @@ struct SyncView: View {
   @State private var busy = false
   @State private var error = ""
   @State private var askOff = false
+  @State private var shownPass: String? = nil
   @State private var saved: [SavedConn] = []
   @State private var joining: String? = nil
   @State private var askForget: SavedConn? = nil
@@ -451,6 +452,13 @@ struct SyncView: View {
   private func fill(_ s: SavedConn) {
     prov = s.provider; token = s.token; pass = s.pass ?? ""; davUser = s.user ?? ""; davUrl = s.url ?? ""
     davPick = Sync.DAV_PRESETS.first(where: { !$0.url.isEmpty && $0.url == davUrl })?.id ?? (s.provider == "webdav" ? "custom" : "")
+  }
+  private func revealPass() {
+    Task {
+      if AppLock.available() { guard await AppLock.shared.authenticate("查看同步密码") else { return } }
+      if let p = sync.storedPass() { shownPass = p }
+      else { store.show("这台设备没有保存同步密码（开启得较早），可以在其他设备上查看") }
+    }
   }
   private func addPasswords() {
     let ids = PwSync.unsynced(Sync.vaultIds(store))
@@ -492,6 +500,8 @@ struct SyncView: View {
             }
           }.padding(.vertical, 4)
           Button("立即同步") { Task { await sync.run() } }.disabled(sync.state == "syncing")
+          // 3.0.1: see the 同步密码 (to set up another device) after \(AppLock.biometryName)
+          Button("查看同步密码") { revealPass() }
         }
         Section {
           if unsynced > 0 { Button("把本机的 \(unsynced) 个密码加入同步") { addPasswords() } }
@@ -585,6 +595,10 @@ struct SyncView: View {
     .onAppear { reload() }
     .onChange(of: sync.on) { _, _ in reload() }
     .onChange(of: sync.state) { _, _ in reload() }
+    .alert("同步密码", isPresented: Binding(get: { shownPass != nil }, set: { if !$0 { shownPass = nil } })) {
+      Button("拷贝") { UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: shownPass ?? ""]], options: [.expirationDate: Date().addingTimeInterval(90), .localOnly: true]); store.show("已拷贝，90 秒后自动清除") }
+      Button("好", role: .cancel) {}
+    } message: { Text(shownPass ?? "") }
     .confirmationDialog("关闭同步？", isPresented: $askOff, titleVisibility: .visible) {
       Button("关闭同步", role: .destructive) { sync.disable(); reload() }
     } message: { Text("关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次可以一键重新开启。") }

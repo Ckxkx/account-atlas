@@ -172,7 +172,8 @@ struct YearReportView: View {
     }
     .opacity(appeared ? 1 : 0)
     .scaleEffect(appeared || reduceMotion ? 1 : 1.04)
-    .preferredColorScheme(.dark)
+    // 3.0.1: not preferredColorScheme, which reaches up to the app's window and fought the 深色/浅色 switch
+    .environment(\.colorScheme, .dark)
     .onAppear {
       if report == nil { report = YearReport.build(store.realData, year: year, catOrder: store.index.allCategories) }
       withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0)) { appeared = true }
@@ -685,14 +686,19 @@ private struct YRShareButton: View {
   var body: some View {
     Group {
       if let img = image {
-        ShareLink(item: Image(uiImage: img), preview: SharePreview("星图年报 \(String(r.year))", image: Image(uiImage: img))) { label("分享年报") }
+        // 3.0.1: save straight to Photos, or share the picture itself (not a file)
+        HStack(spacing: 10) {
+          Button { ImageShare.save(img, store: store) } label: { label("保存图片", fill: false) }
+          Button { ImageShare.present(img) } label: { label("分享") }
+        }
       } else { label("生成中…") }
     }
     .task { render() }
   }
-  func label(_ s: String) -> some View {
-    Text(s).font(.system(size: 15, weight: .bold)).foregroundStyle(.black)
-      .padding(.horizontal, 18).padding(.vertical, 10).background(Color(hex: "#ffd60a"), in: Capsule())
+  func label(_ s: String, fill: Bool = true) -> some View {
+    Text(s).font(.system(size: 15, weight: .bold)).foregroundStyle(fill ? Color.black : Color.white)
+      .padding(.horizontal, 18).padding(.vertical, 10)
+      .background(fill ? Color(hex: "#ffd60a") : Color.white.opacity(0.18), in: Capsule())
   }
   @MainActor func render() {
     let card = YRSummaryCard(r: r, rounded: false).environment(store).environment(\.colorScheme, .dark)

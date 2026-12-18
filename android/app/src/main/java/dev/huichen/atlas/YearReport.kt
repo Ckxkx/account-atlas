@@ -33,6 +33,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -521,29 +522,36 @@ private fun ShareSummaryButton(r: YearReport) {
   val scope = rememberCoroutineScope()
   val layer = rememberGraphicsLayer()
   var busy by remember { mutableStateOf(false) }
-  // an off-screen copy of the summary card, recorded for the image (drawn at zero alpha)
-  Box(Modifier.size(1.dp).graphicsLayer { alpha = 0f }) {
-    Box(Modifier.drawWithContent { layer.record { this@drawWithContent.drawContent() }; drawLayer(layer) }) { SummaryCard(r, rounded = false) }   // 3.0: full bleed, no white corners once shared
+  // an off-screen copy of the summary card, recorded for the image and never drawn. 3.0.1: laid out at its own
+  // size (unbounded): inside the 1 dp box it used to be squeezed to 1 dp, so the shared picture was a tiny dot.
+  Box(Modifier.size(1.dp)) {
+    Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).drawWithContent { layer.record { this@drawWithContent.drawContent() } }) {
+      SummaryCard(r, rounded = false)   // 3.0: full bleed, no white corners once shared
+    }
   }
-  Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFD60A)).press {
-    if (busy) return@press
+  fun go(save: Boolean) {
+    if (busy) return
     busy = true
     scope.launch {
       runCatching {
         delay(50)
-        val bmp = layer.toImageBitmap().asAndroidBitmap()
-        val file = withContext(Dispatchers.IO) {
-          val dir = File(ctx.cacheDir, "share").apply { mkdirs() }
-          File(dir, "星图年报-${r.year}.png").also { f -> f.outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) } }
-        }
-        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".share", file)
-        val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        AppLock.expectReturn(); ctx.startActivity(Intent.createChooser(send, "分享星图年报"))
+        val bmp = ShareImage.soft(layer.toImageBitmap())
+        val name = "星图年报-${r.year}"
+        if (save) { if (ShareImage.save(ctx, bmp, name)) Store.show("已保存到相册") }
+        else ShareImage.share(ctx, bmp, name, "分享星图年报")
       }.onFailure { Store.show("图片没生成成功") }
       busy = false
     }
-  }.padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-    T(if (busy) "生成中…" else "分享年报", 15f, FontWeight.Bold, Color.Black)
+  }
+  Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.clip(RoundedCornerShape(50)).background(Color.White.copy(alpha = 0.18f)).press { go(true) }
+      .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+      T(if (busy) "生成中…" else "保存图片", 15f, FontWeight.Bold, Color.White)
+    }
+    Row(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFFFD60A)).press { go(false) }
+      .padding(horizontal = 18.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+      T("分享", 15f, FontWeight.Bold, Color.Black)
+    }
   }
 }
 
