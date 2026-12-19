@@ -135,7 +135,7 @@ struct RootView: View {
   @ViewBuilder private var yearCover: some View {
     if let y = store.yearReport {
       YearReportView(year: y) { store.closeYearReport() }.environmentObject(store)
-        .presentationBackground(.clear)
+        .presentationBackgroundClearC()
     }
   }
 
@@ -222,7 +222,7 @@ struct RootView: View {
     SheetHost(route: r)
       .environmentObject(store)
       .presentationDragIndicator(.visible)
-      .presentationCornerRadius(34)
+      .presentationCornerRadiusC(34)
   }
 }
 

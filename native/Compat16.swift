@@ -52,3 +52,12 @@ extension View {
     onChange(of: trigger) { _ in h.play() }
   }
 }
+
+extension View {
+  @ViewBuilder func presentationBackgroundClearC() -> some View {
+    if #available(iOS 16.4, *) { presentationBackground(.clear) } else { self }
+  }
+  @ViewBuilder func presentationCornerRadiusC(_ r: CGFloat) -> some View {
+    if #available(iOS 16.4, *) { presentationCornerRadius(r) } else { self }
+  }
+}
