@@ -144,7 +144,7 @@ private func hm(_ a: Account) -> String {
 enum YRPage: Hashable { case cover, empty, year, timeline, identities, months, small, keyword, health, summary }
 
 struct YearReportView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let year: Int
   let close: () -> Void
@@ -176,9 +176,9 @@ struct YearReportView: View {
     .environment(\.colorScheme, .dark)
     .onAppear {
       if report == nil { report = YearReport.build(store.realData, year: year, catOrder: store.index.allCategories) }
-      withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .spring(duration: 0.45, bounce: 0)) { appeared = true }
+      withAnimation(reduceMotion ? .easeOut(duration: 0.2) : .springC(duration: 0.45, bounce: 0)) { appeared = true }
     }
-    .sensoryFeedback(.selection, trigger: at)
+    .hapticC(.selection, trigger: at)
   }
 
   static func pages(_ r: YearReport, store: Store) -> [YRPage] {
@@ -257,7 +257,7 @@ struct YearReportView: View {
 }
 
 private struct YRPageView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.accessibilityReduceMotion) var reduceMotion
   let page: YRPage
   let r: YearReport
@@ -288,7 +288,7 @@ private struct YRPageView: View {
 
   func rise<V: View>(_ step: Int, @ViewBuilder _ v: () -> V) -> some View {
     v().opacity(shown ? 1 : 0).offset(x: shown ? 0 : 22 * dir, y: shown ? 0 : 14)
-      .animation(reduceMotion ? nil : .spring(duration: 0.55, bounce: 0.08).delay(0.08 + Double(step) * 0.07), value: shown)
+      .animation(reduceMotion ? nil : .springC(duration: 0.55, bounce: 0.08).delay(0.08 + Double(step) * 0.07), value: shown)
   }
 
   @ViewBuilder var content: some View {
@@ -494,7 +494,7 @@ private struct YRMiniCard: View {
 }
 
 private struct YRTopIdentity: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let i: Identity; let x: YRIdentity
   var body: some View {
     HStack(spacing: 16) {
@@ -518,7 +518,7 @@ private struct YRTopIdentity: View {
 }
 
 private struct YRRankRow: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let n: Int; let i: Identity; let x: YRIdentity
   var body: some View {
     HStack(spacing: 10) {
@@ -543,7 +543,7 @@ private struct YRMonthBars: View {
           RoundedRectangle(cornerRadius: 5, style: .continuous)
             .fill(hi ? Color(hex: "#ffd60a") : Color.white.opacity(v > 0 ? 0.55 : 0.18))
             .frame(height: 6 + (shown ? 130 * CGFloat(v) / CGFloat(mx) : 0))
-            .animation(.spring(duration: 0.8, bounce: 0.15).delay(0.3 + Double(k) * 0.04), value: shown)
+            .animation(.springC(duration: 0.8, bounce: 0.15).delay(0.3 + Double(k) * 0.04), value: shown)
           Text("\(k + 1)").font(.system(size: 11, weight: .medium)).foregroundStyle(.white.opacity(0.6))
         }.frame(maxWidth: .infinity)
       }
@@ -606,7 +606,7 @@ struct SplitMix {
 
 /// The summary image: fixed width, plain fills, so it renders the same off screen (ImageRenderer).
 struct YRSummaryCard: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let r: YearReport
   /// on screen rounded; the exported image is full bleed and opaque, so no white corners once shared
   var rounded = true
@@ -680,7 +680,7 @@ struct YRSummaryCard: View {
 }
 
 private struct YRShareButton: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let r: YearReport
   @State private var image: UIImage? = nil
   var body: some View {
@@ -701,7 +701,7 @@ private struct YRShareButton: View {
       .background(fill ? Color(hex: "#ffd60a") : Color.white.opacity(0.18), in: Capsule())
   }
   @MainActor func render() {
-    let card = YRSummaryCard(r: r, rounded: false).environment(store).environment(\.colorScheme, .dark)
+    let card = YRSummaryCard(r: r, rounded: false).environmentObject(store).environment(\.colorScheme, .dark)
     let rr = ImageRenderer(content: card)
     rr.scale = 3
     rr.isOpaque = true

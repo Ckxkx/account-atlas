@@ -6,7 +6,7 @@ import Photos
 // email, number, QQ or 微信号 appears on it at all; the user picks which identities go in.
 
 struct ShareSheet: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   @Environment(\.colorScheme) var scheme
   @State private var hide = true
@@ -83,7 +83,7 @@ struct ShareSheet: View {
     // 3.0: exported square-cornered and opaque. A rounded card left transparent corners, which WeChat / Photos
     // flatten to white, so the shared picture had white corners round it.
     let card = ShareCard(ids: picked, hideValues: hide, dark: scheme == .dark, showMe: showMe, rounded: false)
-      .environment(store)
+      .environmentObject(store)
       .environment(\.colorScheme, scheme)
     let r = ImageRenderer(content: card)
     r.scale = 3
@@ -96,7 +96,7 @@ struct ShareSheet: View {
 /// rings, each with a dot in the colour of the identity it uses; under it one quiet line per identity and the
 /// top categories. Fixed width, plain fills (no glass, no live blur) so it renders the same off screen.
 struct ShareCard: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let ids: [Identity]
   let hideValues: Bool
   let dark: Bool

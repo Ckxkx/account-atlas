@@ -75,15 +75,15 @@ enum UpdateScreen: Equatable {
 /// one alert: 去下载 / 跳过此版本 / 以后再说 (again the next day). Errors and 404 are ignored and don't count as the
 /// day's check, so the next launch tries again. The alert waits while the 应用锁, the 操作演示 or a sheet is up
 /// (see RootView). 设置 → 软件更新 (SoftwareUpdateView) asks every time it opens and shows the answer on the page.
-@MainActor @Observable final class Updater {
+@MainActor final class Updater: ObservableObject {
   static let shared = Updater()
   private let d = UserDefaults.standard
-  private(set) var auto: Bool = UserDefaults.standard.object(forKey: "atlas.updateCheck") as? Bool ?? true
-  var pending: UpdateInfo? = nil
-  private(set) var checking = false
+  @Published private(set) var auto: Bool = UserDefaults.standard.object(forKey: "atlas.updateCheck") as? Bool ?? true
+  @Published var pending: UpdateInfo? = nil
+  @Published private(set) var checking = false
   /// what the 软件更新 page shows
-  private(set) var screen: UpdateScreen = .checking
-  private var pageRun = 0
+  @Published private(set) var screen: UpdateScreen = .checking
+  @Published private var pageRun = 0
   let installed: String = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.0"
 
   func setAuto(_ v: Bool) { auto = v; d.set(v, forKey: "atlas.updateCheck") }
@@ -91,6 +91,7 @@ enum UpdateScreen: Equatable {
   private func record(_ info: UpdateInfo?) { if info != nil { d.set(Date().timeIntervalSince1970, forKey: "atlas.updateLast") } }
 
   func maybeCheck() {
+    return   // iOS 16 build: frozen, never checks
     guard auto, !checking, pending == nil, VersionCmp.isRelease(installed) else { return }
     let last = d.double(forKey: "atlas.updateLast")
     let now = Date().timeIntervalSince1970

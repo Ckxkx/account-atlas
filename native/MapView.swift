@@ -3,7 +3,7 @@ import UIKit
 
 // identities on the left, apps on the right, joined by threads in the identity's colour
 struct MapView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   /// the one focused node: an identity node id, or an App as "a:<id>"
   @State private var focus: String? = nil
   @Environment(\.selectedTab) private var tab
@@ -60,30 +60,30 @@ struct MapView: View {
         .background(GeometryReader { g in
           Color.clear
             .onAppear { if g.size.width > 0 { mapWidth = g.size.width } }
-            .onChange(of: g.size.width) { _, w in if w > 0 { mapWidth = w } }
+            .onChangeC(of: g.size.width) { _, w in if w > 0 { mapWidth = w } }
         })
         // the zoomed view starts at the top of the map: bring it into view when the page is scrolled past it
-        .onChange(of: zoom) { _, z in if z { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } } }
+        .onChangeC(of: zoom) { _, z in if z { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } } }
         // a picked card (one tap or 只看它) floats to the top of the map with its Apps and 详情, a picked App with
         // its cards: bring the top into view
-        .onChange(of: focus) { _, f in
+        .onChangeC(of: focus) { _, f in
           if f != nil { withAnimation(move) { proxy.scrollTo("mapTop", anchor: .top) } }
         }
       }
       .navigationTitle("关系图")
       .toolbar { TopButtons() }
       .background(Glow().ignoresSafeArea())
-      .sensoryFeedback(.selection, trigger: focus)
-      .sensoryFeedback(.impact(weight: .light), trigger: zoom)
+      .hapticC(.selection, trigger: focus)
+      .hapticC(.impact(weight: .light), trigger: zoom)
     }
     // a delete (from this map's detail sheet or anywhere else): drop a focus whose node is gone
-    .onChange(of: store.data.identities.map(\.id)) { _, _ in dropGone() }
-    .onChange(of: store.data.accounts.map(\.id)) { _, _ in dropGone() }
+    .onChangeC(of: store.data.identities.map(\.id)) { _, _ in dropGone() }
+    .onChangeC(of: store.data.accounts.map(\.id)) { _, _ in dropGone() }
     .onAppear { visible = tab == 2; if tab == 2 && !drawn { play() } }
-    .onChange(of: store.demoFocus) { _, f in
+    .onChangeC(of: store.demoFocus) { _, f in
       withAnimation(move) { focus = f == "none" ? nil : f; zoom = false }
     }
-    .onChange(of: tab) { _, t in
+    .onChangeC(of: tab) { _, t in
       visible = t == 2
       if t == 2 { if !drawn { play() } }
       else {
@@ -212,7 +212,7 @@ struct MapView: View {
           .offset(x: drawn ? 16 : -10, y: pl.idY[k])
           .allowsHitTesting(!gone)
           .accessibilityHidden(gone)
-          .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? Double(k) * 0.05 : 0), value: drawn)
+          .animation(Animation.springC(duration: 0.5, bounce: 0).delay(drawn ? Double(k) * 0.05 : 0), value: drawn)
       }
       ForEach(Array(m.apps.enumerated()), id: \.element.id) { e in
         let j = e.offset, a = e.element
@@ -235,7 +235,7 @@ struct MapView: View {
         .offset(x: ax, y: pl.appY[j])
         .allowsHitTesting(!gone)
         .accessibilityHidden(gone)
-        .animation(Animation.spring(duration: 0.5, bounce: 0).delay(drawn ? 0.1 + Double(j) * 0.02 : 0), value: drawn)
+        .animation(Animation.springC(duration: 0.5, bounce: 0).delay(drawn ? 0.1 + Double(j) * 0.02 : 0), value: drawn)
       }
     }
   }
@@ -588,6 +588,6 @@ struct MapPress: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View {
     configuration.label
       .scaleEffect(configuration.isPressed ? 0.985 : 1)
-      .animation(configuration.isPressed ? .easeOut(duration: 0.18) : .spring(duration: 0.5, bounce: 0), value: configuration.isPressed)
+      .animation(configuration.isPressed ? .easeOut(duration: 0.18) : .springC(duration: 0.5, bounce: 0), value: configuration.isPressed)
   }
 }

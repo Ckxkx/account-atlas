@@ -21,7 +21,7 @@ struct ChipGlassGroup<C: View>: View {
 }
 
 struct SitesView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @State private var cat = "全部"
   @State private var query = ""
   /// 3.0: how the list is grouped — "cat" 按分类, "id" 按身份, "recent" 最近添加
@@ -71,7 +71,6 @@ struct SitesView: View {
         Color.clear.frame(height: 20).listRowBackground(Color.clear).listRowSeparator(.hidden)
       }
       .listStyle(.insetGrouped)
-      .listSectionSpacing(14)
       .scrollContentBackground(.hidden)
       .environment(\.defaultMinListRowHeight, 0)
       .animation(Motion.smooth, value: cat)
@@ -81,7 +80,7 @@ struct SitesView: View {
       .navigationTitle("网站与 App")
       .searchable(text: $query, prompt: "搜索名称、域名、账号名")
       .toolbar {
-        ToolbarItem(placement: .topBarLeading) {
+        ToolbarItem(placement: .navigationBarLeading) {
           Menu {
             Picker("排列方式", selection: $group.animation(Motion.smooth)) {
               Label("按分类", systemImage: "square.grid.2x2").tag("cat")
@@ -179,7 +178,7 @@ struct SitesView: View {
       }
     }
     .scrollIndicators(.hidden)
-    .sensoryFeedback(.selection, trigger: cat)
+    .hapticC(.selection, trigger: cat)
   }
 
   var empty: some View {
@@ -202,7 +201,7 @@ struct SitesView: View {
 
 /// one line inside a group container: icon, name and account name, which identities it uses
 struct SiteLine: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let account: Account
   var meta: String? = nil
   var body: some View {

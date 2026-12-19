@@ -54,6 +54,6 @@ struct LaunchSplashView: View {
 
   private func finish() {
     if leaving { return }
-    withAnimation(Motion.smooth) { leaving = true } completion: { done() }
+    withAnimation(Motion.smooth) { leaving = true }; DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { done() }
   }
 }

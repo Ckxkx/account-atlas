@@ -2,7 +2,7 @@ import SwiftUI
 import UIKit
 
 struct IdentityDetail: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   let id: String
   @State private var askDelete = false
@@ -21,7 +21,7 @@ struct IdentityDetail: View {
               action("删除", "trash", role: .destructive) { askDelete = true }
             }
             .padding(.horizontal, 20).padding(.top, 26)
-            .sensoryFeedback(.success, trigger: copied)
+            .hapticC(.success, trigger: copied)
             if !i.notes.isEmpty {
               section("备注")
               Text(i.notes).frame(maxWidth: .infinity, alignment: .leading).padding(14)
@@ -48,7 +48,7 @@ struct IdentityDetail: View {
         .background(alignment: .top) {
           skinGradient(cardTint(i)).frame(height: 420).blur(radius: 70).opacity(0.55).ignoresSafeArea()
         }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
+        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
         .confirmationDialog("删除 \(store.title(i))？", isPresented: $askDelete, titleVisibility: .visible) {
           Button("删除", role: .destructive) {
             store.deleteIdentity(i.id) { s in
@@ -146,7 +146,7 @@ struct IdentityDetail: View {
 }
 
 struct AccountDetail: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   @Environment(\.openURL) var openURL
   let id: String
@@ -218,8 +218,8 @@ struct AccountDetail: View {
           }
         }
         .background(alignment: .top) { b.frame(height: 360).blur(radius: 90).opacity(0.45).ignoresSafeArea() }
-        .toolbar { ToolbarItem(placement: .topBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
-        .sensoryFeedback(.success, trigger: copied)
+        .toolbar { ToolbarItem(placement: .navigationBarTrailing) { Button { dismiss() } label: { Image(systemName: "xmark") } } }
+        .hapticC(.success, trigger: copied)
         .confirmationDialog("复制哪个账号？", isPresented: $chooser, titleVisibility: .visible) {
           ForEach(a.identityIds.compactMap { store.identity($0) }) { i in
             Button(i.kindName + " " + maskValue(i) + (i.label.isEmpty ? "" : " · " + store.labelText(i.label))) { store.copySecret(i); copied += 1 }

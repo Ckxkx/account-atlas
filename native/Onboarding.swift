@@ -24,14 +24,14 @@ func tourText(_ step: String) -> TourText {
 
 /// marks a control the tour can point at (its frame on screen)
 struct TourAnchor: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let id: String
   var body: some View {
     GeometryReader { g in
       let r = g.frame(in: .global)
       Color.clear
         .onAppear { store.setTourRect(id, r) }
-        .onChange(of: r) { _, n in store.setTourRect(id, n) }
+        .onChangeC(of: r) { _, n in store.setTourRect(id, n) }
     }
     .allowsHitTesting(false)
   }
@@ -40,7 +40,7 @@ struct TourAnchor: View {
 /// The dim layer with a hole over the control to use. It never takes a touch, so the tap lands on the real
 /// control; only the tip card is interactive. One instance on the main screen, one inside the picker sheet.
 struct TourLayer: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let inPicker: Bool
   @State private var pulse = false
 
@@ -116,7 +116,7 @@ struct TourLayer: View {
 
 /// over the wallet while sample data is on the device, so nobody wonders where it came from
 struct DemoBanner: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   var body: some View {
     if store.hasDemo && !store.sandbox {
       HStack(spacing: 10) {

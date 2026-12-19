@@ -2,7 +2,7 @@ import SwiftUI
 import PhotosUI
 
 struct IdentityForm: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   let existing: Identity?
   let baseColor: String
@@ -177,7 +177,7 @@ struct IdentityForm: View {
                     .foregroundStyle(on ? Color(hex: cardTint(i)) : Color.secondary.opacity(0.5))
                 }
               }
-              .sensoryFeedback(.selection, trigger: on)
+              .hapticC(.selection, trigger: on)
             }
             Toggle("新的手机号或邮箱", isOn: $addNew.animation(Motion.snappy))
             if addNew {
@@ -200,7 +200,7 @@ struct IdentityForm: View {
             }
           }.padding(.vertical, 6)
         }
-        .sensoryFeedback(.selection, trigger: color)
+        .hapticC(.selection, trigger: color)
         Section {
           LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 4), spacing: 12) {
             bgTile(on: bg.isEmpty && pic.isEmpty, image: nil, text: "无") { bg = ""; pic = "" }
@@ -226,8 +226,8 @@ struct IdentityForm: View {
             .accessibilityLabel("从相册选择")
           }.padding(.vertical, 6)
         } header: { Text("卡片背景") } footer: { Text(bgHint) }
-        .sensoryFeedback(.selection, trigger: bg + "|" + pic)
-        .onChange(of: bgItem) {
+        .hapticC(.selection, trigger: bg + "|" + pic)
+        .onChangeC(of: bgItem) {
           guard let item = bgItem else { return }
           bgItem = nil
           Task {
@@ -248,7 +248,7 @@ struct IdentityForm: View {
         ToolbarItem(placement: .confirmationAction) { Button(existing == nil ? "添加" : "保存") { save() }.bold().disabled(!valid) }
       }
       .onAppear { binds = binds.filter { b in bindable.contains { $0.id == b } } }
-      .onChange(of: type) { old, new in
+      .onChangeC(of: type) { old, new in
         if colorTouched { return }
         withAnimation(Motion.snappy) {
           if new == "login" && !isLoginSkin(color) { color = loginDefaultColor(provider) }
@@ -257,7 +257,7 @@ struct IdentityForm: View {
           }
         }
       }
-      .onChange(of: provider) { _, new in
+      .onChangeC(of: provider) { _, new in
         if !colorTouched && isLoginSkin(color) { withAnimation(Motion.snappy) { color = loginDefaultColor(new) } }
       }
     }
@@ -302,7 +302,7 @@ struct IdentityForm: View {
       .background(on ? AnyShapeStyle(skinGradient(loginDefaultColor(p))) : AnyShapeStyle(.glass), in: Capsule())
     }
     .buttonStyle(PressStyle(scale: 0.96))
-    .sensoryFeedback(.selection, trigger: on)
+    .hapticC(.selection, trigger: on)
   }
 
   func save() {
@@ -348,7 +348,7 @@ struct IdentityForm: View {
 }
 
 struct AccountForm: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   let existing: Account
   @State private var name: String
@@ -437,8 +437,8 @@ struct AccountForm: View {
         Section("备注") { TextField("两步验证、找回方式…", text: $notes, axis: .vertical).lineLimit(2...6) }
       }
       .animation(Motion.snappy, value: presetHits.count + storeHits.count)
-      .onChange(of: name) { if nameFocused { typed = true } }
-      .onChange(of: store.index.allCategories) { category = store.catFollow(category) }
+      .onChangeC(of: name) { if nameFocused { typed = true } }
+      .onChangeC(of: store.index.allCategories) { category = store.catFollow(category) }
       .appStoreResults(for: query, into: $appResults)
       .confirmationDialog("更换图标", isPresented: $iconMenu, titleVisibility: .visible) {
         Button("从 App Store 搜索") { storeSearch = true }
@@ -450,7 +450,7 @@ struct AccountForm: View {
         AppStoreIconSheet(initial: name) { a in pickIcon(a) }
       }
       .photosPicker(isPresented: $photos, selection: $photoItem, matching: .images)
-      .onChange(of: photoItem) {
+      .onChangeC(of: photoItem) {
         guard let item = photoItem else { return }
         photoItem = nil
         iconJob &+= 1; let job = iconJob
@@ -536,7 +536,7 @@ struct AccountForm: View {
 /// 怎么登录 / 用哪个身份: every email, phone, 微信, QQ and Facebook in one list (Apple IDs badged), and 新建 only
 /// when none fits. A value that already exists is never typed in again: 新建 picks the existing card.
 struct IdentityPicks: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Binding var selected: [String]
   @State private var creating = false
   /// 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to; unbound ones come last
@@ -567,19 +567,18 @@ struct IdentityPicks: View {
           Spacer()
           Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 22))
             .foregroundStyle(on ? Color(hex: cardTint(i)) : Color.secondary.opacity(0.5))
-            .symbolEffect(.bounce, value: on)
         }
         .padding(.leading, nested ? 18 : 0)
         .background { if i.id == list.first?.id { TourAnchor(id: "who") } }
       }
-      .sensoryFeedback(.selection, trigger: on)
+      .hapticC(.selection, trigger: on)
     }
     Button { creating = true } label: {
       Label(list.isEmpty ? "新建身份（邮箱、手机号、微信、QQ、Facebook 或支付宝）" : "新建身份", systemImage: "plus.circle.fill")
     }
     .sheet(isPresented: $creating) {
       QuickIdentitySheet { id in withAnimation(Motion.snappy) { if !selected.contains(id) { selected.append(id) } } }
-        .environment(store)
+        .environmentObject(store)
     }
   }
   func sub(_ i: Identity) -> String? {
@@ -603,7 +602,7 @@ struct AppleBadge: View {
 /// 新建身份 from the App flow: kind, value and (微信 / QQ) the email or phone it's bound to, picked
 /// from the existing cards. If the value is already there, that card is picked instead.
 struct QuickIdentitySheet: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   let onDone: (String) -> Void
   @State private var kind = "email"
@@ -679,7 +678,7 @@ struct QuickIdentitySheet: View {
 // MARK: - add apps: pick sites, then pick which email / phone each uses
 
 struct PickerSheet: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   let presetIdentity: String?
   @State private var query = ""
@@ -752,11 +751,11 @@ struct PickerSheet: View {
     }
     // during the 操作演示 the identity is picked by hand, as a step of its own
     .onAppear { if let p = presetIdentity, store.tourStep == nil { ids = [p] }; store.tourAdvance("add", "pick") }
-    .onChange(of: picked.count) { _, n in if n > 0 { store.tourAdvance("pick", "next") } else { store.tourAdvance("next", "pick") } }
-    .onChange(of: step2) { _, on in
+    .onChangeC(of: picked.count) { _, n in if n > 0 { store.tourAdvance("pick", "next") } else { store.tourAdvance("next", "pick") } }
+    .onChangeC(of: step2) { _, on in
       if on { store.tourAdvance("next", "who") } else if store.tourStep == "who" || store.tourStep == "save" { store.tourStep = "next" }
     }
-    .onChange(of: ids) { _, v in if v.isEmpty { store.tourAdvance("save", "who") } else { store.tourAdvance("who", "save") } }
+    .onChangeC(of: ids) { _, v in if v.isEmpty { store.tourAdvance("save", "who") } else { store.tourAdvance("who", "save") } }
     .overlay { TourLayer(inPicker: true).animation(Motion.smooth, value: store.tourStep) }
   }
 
@@ -766,7 +765,7 @@ struct PickerSheet: View {
         ScrollView(.horizontal) {
           HStack(spacing: 8) {
             ForEach(cats, id: \.self) { c in
-              Button { withAnimation(.snappy) { cat = c } } label: {
+              Button { withAnimation(Motion.snappy) { cat = c } } label: {
                 Text(c).font(.system(size: 14, weight: .semibold)).padding(.horizontal, 13).frame(height: 32)
                   .foregroundStyle(cat == c && query.isEmpty ? Color.white : Color.primary)
                   .background(cat == c && query.isEmpty ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.glass), in: Capsule())
@@ -810,7 +809,7 @@ struct PickerSheet: View {
       ToolbarItem(placement: .confirmationAction) { Button(picked.isEmpty ? "下一步" : "下一步 (\(picked.count))") { step2 = true }.bold().disabled(picked.isEmpty) }
     }
     .safeAreaInset(edge: .bottom) { if !picked.isEmpty { pickedBar } }
-    .sensoryFeedback(.selection, trigger: picked.count)
+    .hapticC(.selection, trigger: picked.count)
     .sheet(isPresented: $manual) {
       ManualAppSheet(initialName: mName) { p in
         store.rememberApp(p)
@@ -824,7 +823,7 @@ struct PickerSheet: View {
       Button("从列表移除", role: .destructive) { if let p = removing { remove(p) }; removing = nil }
       Button("取消", role: .cancel) { removing = nil }
     } message: { Text("只会从这个列表移除，已记录的账号不受影响。") }
-    .onChange(of: store.customApps.isEmpty) { _, empty in
+    .onChangeC(of: store.customApps.isEmpty) { _, empty in
       if empty && cat == "我添加的" { withAnimation(Motion.snappy) { cat = "常用" } }
     }
   }
@@ -946,7 +945,7 @@ struct PickerSheet: View {
       Button("取消", role: .cancel) { iconFor = nil }
     }
     .photosPicker(isPresented: $photos, selection: $photoItem, matching: .images)
-    .onChange(of: photoItem) {
+    .onChangeC(of: photoItem) {
       guard let item = photoItem, let k = uploadFor else { return }
       photoItem = nil
       art[k] = nil; storeFor[k] = nil   // a pending App Store download no longer applies
@@ -1007,7 +1006,7 @@ struct PickerSheet: View {
 // MARK: - 手动添加: name, domain and an icon slot (photo or the default letter / favicon)
 
 struct ManualAppSheet: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   let onAdd: (Preset) -> Void
   @State private var name: String
@@ -1091,7 +1090,7 @@ struct ManualAppSheet: View {
         Button("取消", role: .cancel) {}
       }
       .photosPicker(isPresented: $photos, selection: $photoItem, matching: .images)
-      .onChange(of: photoItem) {
+      .onChangeC(of: photoItem) {
         guard let item = photoItem else { return }
         photoItem = nil
         iconJob &+= 1; let job = iconJob

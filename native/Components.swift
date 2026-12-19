@@ -453,7 +453,7 @@ struct FacebookF: Shape {
 }
 
 struct WalletCard: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let identity: Identity
   /// the identity form's preview shows what is being typed
   var reveal = false
@@ -523,7 +523,7 @@ struct WalletCard: View {
         Button { if on { withAnimation(Motion.snappy) { store.toggleReveal(i.id) } } else { AppLock.shared.reveal { withAnimation(Motion.snappy) { store.toggleReveal(i.id) } } } } label: {
           Image(systemName: on ? "eye.slash.fill" : "eye.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.white)
             .frame(width: 32, height: 32).background(Color.white.opacity(0.2), in: Circle())
-            .contentTransition(.symbolEffect(.replace))
+            
         }
         .buttonStyle(PressStyle(scale: 0.86))
         .accessibilityLabel(on ? "隐藏账号" : "显示账号")
@@ -588,7 +588,7 @@ struct IconStack: View {
 // MARK: - rows
 
 struct IdentityCaps: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let ids: [String]
   var body: some View {
     let list = ids.compactMap { store.identity($0) }
@@ -608,7 +608,7 @@ struct IdentityCaps: View {
 }
 
 struct ReelRow: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let account: Account
   var meta: String? = nil
   var body: some View {
@@ -653,14 +653,14 @@ struct PressStyle: ButtonStyle {
 /// so an interrupted animation (tap during a swipe, quick tab hops) never jumps.
 enum Motion {
   static let press = Animation.interactiveSpring(response: 0.26, dampingFraction: 0.86, blendDuration: 0.12)
-  static let snappy = Animation.spring(duration: 0.32, bounce: 0)
-  static let smooth = Animation.spring(duration: 0.45, bounce: 0)
+  static let snappy = Animation.springC(duration: 0.32, bounce: 0)
+  static let smooth = Animation.springC(duration: 0.45, bounce: 0)
   /// the relationship map: focus / zoom moves, slower than smooth so a whole column rearranging stays easy on the eye
   /// 减弱动态效果: no springs or slides, but still a soft ease, so things never jump in one frame
   static let calm = Animation.easeInOut(duration: 0.3)
-  static let mapMove = Animation.spring(duration: 0.62, bounce: 0)
-  static let gentle = Animation.spring(duration: 0.6, bounce: 0)
-  static let tab = Animation.spring(duration: 0.4, bounce: 0)
+  static let mapMove = Animation.springC(duration: 0.62, bounce: 0)
+  static let gentle = Animation.springC(duration: 0.6, bounce: 0)
+  static let tab = Animation.springC(duration: 0.4, bounce: 0)
   /// 卡包 ⇄ 全部 App: the incoming page's slide + fade
-  static let tabSwitch = Animation.spring(duration: 0.3, bounce: 0)
+  static let tabSwitch = Animation.springC(duration: 0.3, bounce: 0)
 }

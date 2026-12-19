@@ -119,7 +119,7 @@ enum PwKeychain {
 
 /// 密码 on the account detail: 添加密码 / •••••• with 显示, 复制, 修改, 删除.
 struct PasswordSection: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.scenePhase) private var phase
   let accountId: String
   @State private var has = false
@@ -172,9 +172,9 @@ struct PasswordSection: View {
       }
     }
     // hidden as soon as the app is no longer in front (before the app-switcher snapshot) or the sheet goes
-    .onChange(of: phase) { _, p in if p != .active { shown = nil } }
+    .onChangeC(of: phase) { _, p in if p != .active { shown = nil } }
     .onDisappear { shown = nil }
-    .sensoryFeedback(.success, trigger: copied)
+    .hapticC(.success, trigger: copied)
     .sheet(isPresented: $editing) {
       PwEntrySheet(title: has ? "修改密码" : "添加密码") { p in
         if let e = PwKeychain.save(accountId, p) { store.show(e); return false }
@@ -243,7 +243,7 @@ struct PwEntrySheet: View {
     .presentationDragIndicator(.visible)
     .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focus = true } }
     // shown text is hidden again before the app-switcher snapshot
-    .onChange(of: phase) { _, p in if p != .active { visible = false } }
+    .onChangeC(of: phase) { _, p in if p != .active { visible = false } }
     .onDisappear { text = ""; visible = false }
   }
 
@@ -256,7 +256,7 @@ struct PwEntrySheet: View {
 
 /// 存密码 for several entries added at once: the new entries in a short list, each with 添加密码.
 struct PwBatchSheet: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) private var dismiss
   let ids: [String]
   @State private var saved = Set<String>()

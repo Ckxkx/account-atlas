@@ -92,7 +92,7 @@ struct AvatarDraft: Equatable {
 /// the user's avatar in a circle. `still` draws a plain image (for ImageRenderer, which can't play UIKit views).
 /// Reads the synced profile and this device's photo switch; the editor passes its draft instead.
 struct AvatarView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @AppStorage(Profile.photoKey) var usePhoto = false
   @AppStorage(Profile.revKey) var rev = 0
   var size: CGFloat
@@ -130,7 +130,7 @@ struct AvatarView: View {
 /// 3.0 sync: the choice is a draft until 完成 (one sync write, not one per tap); a picked photo waits in avatar.new.jpg
 struct ProfileEditor: View {
   @Environment(\.dismiss) var dismiss
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @AppStorage(Profile.photoKey) var usePhoto = false
   @AppStorage(Profile.revKey) var rev = 0
   @State var draft = ""
@@ -157,7 +157,7 @@ struct ProfileEditor: View {
             .focused($typing).submitLabel(.done)
             .padding(.vertical, 12).padding(.horizontal, 16)
             .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .onChange(of: draft) { _, v in if v.count > Profile.nameMax { draft = String(v.prefix(Profile.nameMax)) } }
+            .onChangeC(of: draft) { _, v in if v.count > Profile.nameMax { draft = String(v.prefix(Profile.nameMax)) } }
           VStack(alignment: .leading, spacing: 12) {
             Text("动态头像").font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary).padding(.leading, 4)
             LazyVGrid(columns: cols, spacing: 10) {
@@ -204,7 +204,7 @@ struct ProfileEditor: View {
         }
       }
       .onAppear { draft = store.profile.nameText; avatar = store.profile.avatarID; photo = usePhoto }
-      .onChange(of: pick) { _, item in
+      .onChangeC(of: pick) { _, item in
         guard let item else { return }
         Task {
           let data = try? await item.loadTransferable(type: Data.self)

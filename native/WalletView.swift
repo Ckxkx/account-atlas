@@ -1,7 +1,7 @@
 import SwiftUI
 
 struct WalletView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Namespace private var seg
 
   var body: some View {
@@ -38,37 +38,25 @@ struct WalletView: View {
     return "\(e) 个邮箱、\(p) 个手机号" + (l > 0 ? "、\(l) 个" + loginGroupName(store.data) : "") + "，关联着 \(a) 个网站与 App"
   }
 
-  // coverflow of identity cards
+  // identity cards, one page each (iOS 16 build: paged TabView instead of the iOS 17 scroll-target coverflow)
   var deck: some View {
-    ScrollView(.horizontal) {
-      LazyHStack(spacing: 14) {
-        ForEach(store.deck) { i in
-          Button { store.route = .identity(i.id) } label: { WalletCard(identity: i) }
-            .buttonStyle(PressStyle(scale: 0.97))
-            .containerRelativeFrame(.horizontal)
-            .scrollTransition(.interactive, axis: .horizontal) { c, phase in
-              c.rotation3DEffect(.degrees(phase.value * -18), axis: (x: 0, y: 1, z: 0), perspective: 0.6)
-                .scaleEffect(1 - abs(phase.value) * 0.1)
-                .opacity(1 - abs(phase.value) * 0.35)
-            }
-            .id(i.id)
-        }
-        AddCard(kind: store.kind)
-          .containerRelativeFrame(.horizontal)
-          .scrollTransition(.interactive, axis: .horizontal) { c, phase in
-            c.scaleEffect(1 - abs(phase.value) * 0.1).opacity(1 - abs(phase.value) * 0.35)
-          }
-          .id("add")
+    let w = UIScreen.main.bounds.width - 68
+    return TabView(selection: Binding(get: { store.activeID ?? store.deck.first?.id ?? "add" }, set: { store.activeID = $0 })) {
+      ForEach(store.deck) { i in
+        Button { store.route = .identity(i.id) } label: { WalletCard(identity: i) }
+          .buttonStyle(PressStyle(scale: 0.97))
+          .frame(width: w)
+          .padding(.vertical, 26)
+          .tag(i.id)
       }
-      .scrollTargetLayout()
-      .padding(.vertical, 26)
+      AddCard(kind: store.kind)
+        .frame(width: w)
+        .padding(.vertical, 26)
+        .tag("add")
     }
-    .scrollIndicators(.hidden)
-    .scrollClipDisabled()
-    .scrollTargetBehavior(.viewAligned)
-    .scrollPosition(id: Binding(get: { store.activeID }, set: { v in if let v { store.activeID = v } }))
-    .safeAreaPadding(.horizontal, 34)
-    .sensoryFeedback(.selection, trigger: store.activeID)
+    .tabViewStyle(.page(indexDisplayMode: .never))
+    .frame(height: w / 1.586 + 52)
+    .hapticC(.selection, trigger: store.activeID)
     .id(store.kind)
     .transition(.asymmetric(insertion: .move(edge: store.kind == "email" ? .leading : .trailing).combined(with: .opacity), removal: .opacity))
   }
@@ -85,7 +73,7 @@ struct WalletView: View {
 }
 
 struct Glow: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.colorScheme) var scheme
   var body: some View {
     let c = Color(hex: store.active.map { cardTint($0) } ?? "#3a3a3c")
@@ -98,14 +86,14 @@ struct Glow: View {
 }
 
 struct TopButtons: ToolbarContent {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   var body: some ToolbarContent {
-    ToolbarItemGroup(placement: .topBarTrailing) {
+    ToolbarItemGroup(placement: .navigationBarTrailing) {
       Button {
         ThemeFX.set(store.theme == "light" ? "dark" : "light", store: store)
       } label: {
         Image(systemName: store.theme == "light" ? "moon.fill" : "sun.max.fill")
-          .contentTransition(.symbolEffect(.replace.downUp))
+          
           .background(ThemeOrigin())
       }
       // + asks what to add: an identity (email / phone / Apple ID…) or a site / App. The 操作演示 still goes straight to the picker.
@@ -122,7 +110,7 @@ struct TopButtons: ToolbarContent {
 }
 
 struct KindSwitch: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Namespace private var ns
   var body: some View {
     // iOS 26: a glass track with a plain tinted thumb. 2.8.1: the old interactive glass thumb, nested in the
@@ -155,7 +143,7 @@ struct KindSwitch: View {
     }
     .padding(3)
     .modifier(KindSwitchChrome(glass: glass))
-    .sensoryFeedback(.selection, trigger: store.kind)
+    .hapticC(.selection, trigger: store.kind)
   }
 
   @ViewBuilder func thumb(glass: Bool) -> some View {
@@ -180,7 +168,7 @@ private struct KindSwitchChrome: ViewModifier {
 }
 
 struct AddCard: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let kind: String
   var body: some View {
     Button { store.route = .newIdentity(kind) } label: {
@@ -200,7 +188,7 @@ struct AddCard: View {
 
 // icons of what the front card unlocks
 struct AppGrid: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   var body: some View {
     // on the dashed 「添加…」 card (with cards of this kind before it) there is no card to show Apps for: a quiet
     // line instead of jumping to every App. The empty wallet (only the start card) keeps the full grid.
@@ -272,7 +260,7 @@ struct AppGrid: View {
 }
 
 struct Timeline: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   var body: some View {
     let list = store.index.recent
     let cal = Calendar.current

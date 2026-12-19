@@ -8,20 +8,20 @@ import LocalAuthentication
 /// - with the lock on, the screen is covered while the app is inactive (app switcher snapshot)
 /// - with the lock on, the eye (and turning 默认隐藏账号 off) asks once per foreground session
 /// The lock screen lives in its own window above everything, so open sheets and alerts are covered too.
-@MainActor @Observable final class AppLock {
+@MainActor final class AppLock: ObservableObject {
   static let shared = AppLock()
   static let relockOptions = [0, 60, 300]
   static func relockName(_ s: Int) -> String { s == 0 ? "立即" : s == 60 ? "离开 1 分钟后" : "离开 5 分钟后" }
 
-  private(set) var enabled = UserDefaults.standard.bool(forKey: "atlas.lock")
-  private(set) var relockSec: Int = { let v = UserDefaults.standard.integer(forKey: "atlas.lockAfter"); return [0, 60, 300].contains(v) ? v : 0 }()
-  private(set) var locked = false
-  private(set) var covered = false
-  @ObservationIgnored private(set) var revealOK = false
-  @ObservationIgnored private var authing = false
-  @ObservationIgnored private var autoAsked = false
-  @ObservationIgnored private var bgAt: Date? = nil
-  @ObservationIgnored var toast: ((String) -> Void)? = nil
+  @Published private(set) var enabled = UserDefaults.standard.bool(forKey: "atlas.lock")
+  @Published private(set) var relockSec: Int = { let v = UserDefaults.standard.integer(forKey: "atlas.lockAfter"); return [0, 60, 300].contains(v) ? v : 0 }()
+  @Published private(set) var locked = false
+  @Published private(set) var covered = false
+  private(set) var revealOK = false
+  private var authing = false
+  private var autoAsked = false
+  private var bgAt: Date? = nil
+  var toast: ((String) -> Void)? = nil
 
   init() { if enabled { locked = true } }
 

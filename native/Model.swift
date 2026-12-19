@@ -1,7 +1,7 @@
 import Foundation
 import SwiftUI
 import UIKit
-import Observation
+import Combine
 import UniformTypeIdentifiers
 
 // MARK: - data (same JSON shape as the web app, so backups and sync interoperate)
@@ -654,66 +654,65 @@ struct AtlasIndex {
 }
 
 @MainActor
-@Observable
-final class Store {
+final class Store: ObservableObject {
   // Observation tracks each property separately, so swiping the card deck (activeID) or showing a
   // toast no longer invalidates every view of every tab the way one ObservableObject did.
-  var data = AtlasData() { didSet { index = AtlasIndex(data) } }
-  private(set) var index = AtlasIndex()
+  @Published var data = AtlasData() { didSet { index = AtlasIndex(data) } }
+  @Published private(set) var index = AtlasIndex()
   /// 2.5 level 1: account values are masked everywhere unless turned off (默认隐藏账号, on by default)
-  var maskValues: Bool = UserDefaults.standard.object(forKey: "atlas.maskValues") as? Bool ?? true { didSet { UserDefaults.standard.set(maskValues, forKey: "atlas.maskValues"); revealed = [] } }
+  @Published var maskValues: Bool = UserDefaults.standard.object(forKey: "atlas.maskValues") as? Bool ?? true { didSet { UserDefaults.standard.set(maskValues, forKey: "atlas.maskValues"); revealed = [] } }
   /// 2.5 level 2: labels and usernames are hidden too (隐藏用户名, off by default)
-  var hideNames: Bool = UserDefaults.standard.bool(forKey: "atlas.hideNames") { didSet { UserDefaults.standard.set(hideNames, forKey: "atlas.hideNames") } }
+  @Published var hideNames: Bool = UserDefaults.standard.bool(forKey: "atlas.hideNames") { didSet { UserDefaults.standard.set(hideNames, forKey: "atlas.hideNames") } }
   /// cards opened with the eye; forgotten when the app goes to the background
-  var revealed: Set<String> = []
+  @Published var revealed: Set<String> = []
   /// 操作演示: the screen shows sandbox data; nothing is saved or synced until it ends
-  private(set) var sandbox = false
-  @ObservationIgnored private var realSnap: AtlasData? = nil
+  @Published private(set) var sandbox = false
+  private var realSnap: AtlasData? = nil
   /// 操作演示 step: add -> pick -> next -> who -> save -> map; nil = off
-  var tourStep: String? = nil
+  @Published var tourStep: String? = nil
   /// a site / App was just added on its own: ask once whether to save its password on this device
-  var askPassword: String? = nil
+  @Published var askPassword: String? = nil
   /// open the 添加密码 field as soon as this account's detail shows
-  var pwAutoEdit: String? = nil
+  @Published var pwAutoEdit: String? = nil
   /// several entries were just added at once: offer to save their passwords (a short list)
-  var askPasswords: [String]? = nil
-  var tourFirstRun = false
-  var tourRects: [String: CGRect] = [:]
+  @Published var askPasswords: [String]? = nil
+  @Published var tourFirstRun = false
+  @Published var tourRects: [String: CGRect] = [:]
   /// the restore point offered in 设置 (demo | import | wipe | restore)
-  var restoreWhy: String? = nil
-  var restoreAt: Double = UserDefaults.standard.double(forKey: "atlas.restoreAt")
-  var kind: String = Store.savedKind() { didSet { UserDefaults.standard.set(kind, forKey: "atlas.kind") } }
-  var theme: String = UserDefaults.standard.string(forKey: "atlas.theme") ?? "dark" { didSet { UserDefaults.standard.set(theme, forKey: "atlas.theme") } }
-  var activeID: String? = nil
-  var route: Route? = nil
+  @Published var restoreWhy: String? = nil
+  @Published var restoreAt: Double = UserDefaults.standard.double(forKey: "atlas.restoreAt")
+  @Published var kind: String = Store.savedKind() { didSet { UserDefaults.standard.set(kind, forKey: "atlas.kind") } }
+  @Published var theme: String = UserDefaults.standard.string(forKey: "atlas.theme") ?? "dark" { didSet { UserDefaults.standard.set(theme, forKey: "atlas.theme") } }
+  @Published var activeID: String? = nil
+  @Published var route: Route? = nil
   /// 星图年报 (YearReport.swift): the year shown full screen, nil = closed
-  var yearReport: Int? = nil
+  @Published var yearReport: Int? = nil
   /// a tab another part of the app wants shown (3 = 我的, e.g. from the 应用锁 tip)
-  var tabRequest: Int? = nil
+  @Published var tabRequest: Int? = nil
   /// 星图年报 opens and closes without the system cover slide: the report fades itself in and out (YearReportView)
   func openYearReport(_ y: Int) { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { yearReport = y } }
   func closeYearReport() { var t = Transaction(); t.disablesAnimations = true; withTransaction(t) { yearReport = nil } }
-  var toast: Toast? = nil {
+  @Published var toast: Toast? = nil {
     // the 撤销 for a deleted entry is gone once its toast is (timed out, swiped away, tapped or replaced)
     didSet { if !pwPending.isEmpty && oldValue?.id != toast?.id && toast?.id != pwPendingToast { flushPw() } }
   }
-  var demoFocus: String? = nil
+  @Published var demoFocus: String? = nil
   /// true when there was nothing saved on this device: the app starts empty and offers the sample data once
-  var firstRun = false
+  @Published var firstRun = false
   /// the data file couldn't be read at launch: it was set aside (atlas.unreadable-*.json) and the last good copy loaded
-  @ObservationIgnored var recovered = false
+  var recovered = false
   /// 2.4: how many duplicate identities wait on the one-time 合并 question (0 = don't ask)
-  var mergeAsk = 0
-  @ObservationIgnored var toastAction: (() -> Void)? = nil
-  @ObservationIgnored var onSaved: (() -> Void)? = nil
+  @Published var mergeAsk = 0
+  var toastAction: (() -> Void)? = nil
+  var onSaved: (() -> Void)? = nil
 
-  @ObservationIgnored private var seenI: [String: Identity] = [:]
-  @ObservationIgnored private var seenA: [String: Account] = [:]
-  @ObservationIgnored private var seenCats: [String]? = nil
-  @ObservationIgnored private var undoSnap: AtlasData? = nil
+  private var seenI: [String: Identity] = [:]
+  private var seenA: [String: Account] = [:]
+  private var seenCats: [String]? = nil
+  private var undoSnap: AtlasData? = nil
   /// deleted entries whose saved password waits until 撤销 is no longer possible (also kept on disk, so a quit app finishes it at launch)
-  @ObservationIgnored private var pwPending: [String] = []
-  @ObservationIgnored private var pwPendingToast: UUID? = nil
+  private var pwPending: [String] = []
+  private var pwPendingToast: UUID? = nil
   private let url = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("atlas.json")
   private let io = DispatchQueue(label: "atlas.persist", qos: .utility)
 
@@ -755,7 +754,13 @@ final class Store {
     flushPw()   // a delete whose 撤销 window was cut short by quitting the app
     // decode every icon the first screens will show, off the main thread, before they're needed
     IconStore.shared.prefetch(data.accounts)
+    // iOS 16 build: no Observation, so views that read these singletons re-render through the Store they observe
+    let p = objectWillChange
+    AppLock.shared.objectWillChange.sink { _ in p.send() }.store(in: &subs)
+    Updater.shared.objectWillChange.sink { _ in p.send() }.store(in: &subs)
+    CardPics.shared.objectWillChange.sink { _ in p.send() }.store(in: &subs)
   }
+  private var subs = Set<AnyCancellable>()
 
   static func savedKind() -> String {
     let k = UserDefaults.standard.string(forKey: "atlas.kind") ?? "email"
@@ -1007,7 +1012,7 @@ final class Store {
   // apps the user typed in by hand come back in the picker.
   // atlas.custom entries are [name, domain, category, "", icon?] (same shape as the web app);
   // atlas.custom.hidden holds lowercase names the user removed from 我添加的 (local only, not synced).
-  var customRev = 0   // UserDefaults isn't observed: bump this so views re-read customApps
+  @Published var customRev = 0   // UserDefaults isn't observed: bump this so views re-read customApps
   var customApps: [Preset] {
     let _ = customRev
     var out: [Preset] = [], seenN = Set<String>()
@@ -1240,7 +1245,7 @@ final class Store {
   /// a preset / App Store / sample category that isn't in the list (deleted or renamed) becomes 其他
   func catOr(_ c: String) -> String { index.allCategories.contains(c) ? c : OTHER_CAT }
   /// renames made this session, so an open form follows its category to the new name
-  @ObservationIgnored private var catRenames: [String: String] = [:]
+  private var catRenames: [String: String] = [:]
   func catFollow(_ c: String) -> String {
     var c = c
     for _ in 0..<20 { guard let n = catRenames[c] else { break }; c = n }

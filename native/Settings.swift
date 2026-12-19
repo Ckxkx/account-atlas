@@ -13,7 +13,7 @@ struct BackupDoc: FileDocument {
 /// in three groups (同步与备份 / 整理 / 帮助与关于). Still opens as a sheet for old routes (inTab: false).
 struct SettingsSheet: View {
   var inTab = false
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @EnvironmentObject var sync: Sync
   @Environment(\.dismiss) var dismiss
   @State private var importing = false
@@ -43,7 +43,6 @@ struct SettingsSheet: View {
       footSection
     }
     .tint(.accentColor)
-    .contentMargins(.top, inTab ? 0 : 8, for: .scrollContent)
     .modifier(MeEnter(inTab: inTab))
     .navigationTitle("我的").navigationBarTitleDisplayMode(inTab ? .large : .inline)
     .toolbar { if !inTab { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } } }
@@ -171,21 +170,16 @@ struct SettingsSheet: View {
   @ViewBuilder private var aboutSection: some View {
     Section {
       Button { store.startTour(firstRun: false) } label: { MeRow("操作演示", "hand.tap.fill", "#bf5af2") }
-      // 软件更新: its own page (checks when opened; 自动检查更新 is there too)
-      NavigationLink { SoftwareUpdateView() } label: {
-        HStack {
-          MeRow("软件更新", "arrow.triangle.2.circlepath", "#30b158")
-          Spacer()
-          Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "").foregroundStyle(.secondary).font(.system(size: 15))
-        }
-      }
-      Link(destination: URL(string: "https://wwbsj.lanzoup.com/b01i61dn1a")!) {
-        HStack { MeRow("下载新版本", "arrow.down.circle.fill", "#0a84ff"); Spacer(); MeOut() }
+      // iOS 16 build: frozen, never checks for updates (newer versions need iOS 17)
+      HStack {
+        MeRow("版本", "info.circle.fill", "#30b158")
+        Spacer()
+        Text((Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "").foregroundStyle(.secondary).font(.system(size: 15))
       }
       Link(destination: URL(string: "https://github.com/Ckxkx/account-atlas")!) {
         HStack { MeRow("源代码", "chevron.left.forwardslash.chevron.right", "#1d1d1f"); Spacer(); MeOut() }
       }
-    } header: { Text("帮助与关于") } footer: { Text("新版本在蓝奏云下载，密码 0874，直接覆盖安装，数据不会丢失。") }
+    } header: { Text("帮助与关于") } footer: { Text("这是 iOS 16 专用版，不再更新。升级到 iOS 17 及以上后，可安装正式版，直接覆盖，数据不会丢失。") }
   }
 
   @ViewBuilder private var footSection: some View {
@@ -281,7 +275,7 @@ struct SettingsSheet: View {
 }
 
 struct OrderView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   var body: some View {
     List {
       group("email", "邮箱")
@@ -327,7 +321,7 @@ struct OrderView: View {
 /// 分类管理: add, rename, delete, drag to reorder. Every change is saved right away (with 撤销);
 /// 其他 is always last and can't be renamed or deleted.
 struct CategoriesView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @State private var adding = false
   @State private var renaming: String? = nil
   @State private var deleting: String? = nil
@@ -358,7 +352,7 @@ struct CategoriesView: View {
     }
     .environment(\.editMode, $mode)
     .toolbar {
-      ToolbarItem(placement: .topBarTrailing) {
+      ToolbarItem(placement: .navigationBarTrailing) {
         Button(sorting ? "完成" : "排序") { withAnimation { mode = sorting ? .inactive : .active } }.fontWeight(sorting ? .semibold : .regular)
       }
     }
@@ -425,7 +419,7 @@ struct CategoryNameSheet: View {
 }
 
 struct SyncView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @EnvironmentObject var sync: Sync
   @State private var prov = "gitee"
   @State private var token = ""
@@ -492,7 +486,6 @@ struct SyncView: View {
           HStack {
             Image(systemName: sync.state == "error" ? "exclamationmark.icloud.fill" : sync.state == "syncing" ? "arrow.triangle.2.circlepath.icloud.fill" : "checkmark.icloud.fill")
               .font(.system(size: 30)).foregroundStyle(sync.state == "error" ? Color.orange : Color.accentColor)
-              .symbolEffect(.pulse, isActive: sync.state == "syncing")
             VStack(alignment: .leading, spacing: 2) {
               Text(sync.state == "error" ? sync.err : sync.state == "syncing" ? "正在同步…" : "已开启加密同步").font(.system(size: 16, weight: .semibold))
               Text("存放在 " + sync.place + (sync.at > 0 ? " · " + Date(timeIntervalSince1970: sync.at / 1000).formatted(date: .omitted, time: .shortened) : ""))
@@ -593,8 +586,8 @@ struct SyncView: View {
     }
     .navigationTitle("加密同步").navigationBarTitleDisplayMode(.inline)
     .onAppear { reload() }
-    .onChange(of: sync.on) { _, _ in reload() }
-    .onChange(of: sync.state) { _, _ in reload() }
+    .onChangeC(of: sync.on) { _, _ in reload() }
+    .onChangeC(of: sync.state) { _, _ in reload() }
     .alert("同步密码", isPresented: Binding(get: { shownPass != nil }, set: { if !$0 { shownPass = nil } })) {
       Button("拷贝") { UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: shownPass ?? ""]], options: [.expirationDate: Date().addingTimeInterval(90), .localOnly: true]); store.show("已拷贝，90 秒后自动清除") }
       Button("好", role: .cancel) {}
@@ -610,7 +603,7 @@ struct SyncView: View {
 
 /// 2.6 导出备份: 「设置密码加密」 is on by default; off exports the plain JSON exactly as before.
 struct ExportView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @Environment(\.dismiss) var dismiss
   @State private var encrypt = true
   @State private var p1 = ""
@@ -685,7 +678,7 @@ private struct MeOut: View {
 /// 我的 header: the user's own star map in miniature. A night panel tinted by the first card, the first three
 /// identity cards fanned out like the wallet, the three numbers that matter and the 分享 button.
 private struct MeHero: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let share: () -> Void
   @State var editing = false
   var body: some View {
@@ -759,7 +752,7 @@ private struct MeHero: View {
     .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
     .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(.white.opacity(0.08), lineWidth: 1))
     .environment(\.colorScheme, .dark)
-    .sheet(isPresented: $editing) { ProfileEditor().environment(store).presentationDetents([.large]) }
+    .sheet(isPresented: $editing) { ProfileEditor().environmentObject(store).presentationDetents([.large]) }
   }
   var bar: some View { Rectangle().fill(.white.opacity(0.14)).frame(width: 1, height: 26).padding(.horizontal, 14) }
   func num(_ n: String, _ l: String) -> some View {

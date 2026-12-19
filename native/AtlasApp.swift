@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct AtlasApp: App {
-  @State private var store = Store()
+  @StateObject private var store = Store()
   @StateObject private var sync = Sync()
 
   init() {
@@ -19,7 +19,7 @@ struct AtlasApp: App {
   var body: some Scene {
     WindowGroup {
       RootView()
-        .environment(store)
+        .environmentObject(store)
         .environmentObject(sync)
         .onAppear {
           ThemeFX.apply(store.theme)
@@ -35,7 +35,7 @@ struct AtlasApp: App {
           // 检查更新: once a day at most; the alert waits for the lock screen / 操作演示 (RootView)
           DispatchQueue.main.asyncAfter(deadline: .now() + 3) { Updater.shared.maybeCheck() }
         }
-        .onChange(of: phase) { _, p in
+        .onChangeC(of: phase) { _, p in
           AppLock.shared.scenePhase(p)
           if p == .active { Task { await sync.run() }; Updater.shared.maybeCheck() }
           // 2.5: values shown with the eye are masked again whenever the app leaves the screen
@@ -46,7 +46,7 @@ struct AtlasApp: App {
 }
 
 struct RootView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   @State private var tab = 0
   @State private var dir: CGFloat = 1
   /// 启动画面 (Splash.swift): the logo, then it fades into the first screen (≈ 0.6 s); the alerts wait for it
@@ -116,16 +116,16 @@ struct RootView: View {
     // transparent for a few frames, and what showed through was the bare window (black): a dark flash on
     // every switch. Now the dip lands on the same page colour, so the switch is a clean cross-fade.
     .background(Glow().ignoresSafeArea())
-    .sensoryFeedback(.selection, trigger: tab)
+    .hapticC(.selection, trigger: tab)
     .modifier(TabBarGlass())
-    .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
+    .onChangeC(of: store.theme) { _, t in ThemeFX.apply(t) }
     // a full-screen cover (年报) can leave its own style on the window: put the user's theme back when it closes
-    .onChange(of: store.yearReport == nil) { _, closed in if closed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ThemeFX.apply(store.theme) } } }
+    .onChangeC(of: store.yearReport == nil) { _, closed in if closed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ThemeFX.apply(store.theme) } } }
     .sheet(item: Binding(get: { store.route }, set: { r in store.route = r })) { r in sheet(r) }
     .fullScreenCover(isPresented: yearShown) { yearCover }
     // an old route to the 设置 sheet, or a tip asking for it, shows the 我的 tab instead
-    .onChange(of: store.route) { _, r in if r == .settings { store.route = nil; go(3) } }
-    .onChange(of: store.tabRequest) { _, t in if let t { store.route = nil; go(t); store.tabRequest = nil } }
+    .onChangeC(of: store.route) { _, r in if r == .settings { store.route = nil; go(3) } }
+    .onChangeC(of: store.tabRequest) { _, t in if let t { store.route = nil; go(t); store.tabRequest = nil } }
   }
 
   // 星图年报 (YearReport.swift)
@@ -134,7 +134,7 @@ struct RootView: View {
   }
   @ViewBuilder private var yearCover: some View {
     if let y = store.yearReport {
-      YearReportView(year: y) { store.closeYearReport() }.environment(store)
+      YearReportView(year: y) { store.closeYearReport() }.environmentObject(store)
         .presentationBackground(.clear)
     }
   }
@@ -147,12 +147,12 @@ struct RootView: View {
     .overlay { if AppLock.shared.blocking { Color(uiColor: .systemBackground).ignoresSafeArea() } }
     .overlay { if splashOn { LaunchSplashView { splashOn = false } } }
     // the 操作演示 starts on the wallet, ends its last step on the map, and goes back to the wallet when done
-    .onChange(of: store.tourStep) { _, s in
+    .onChangeC(of: store.tourStep) { _, s in
       let t = s == "map" ? 2 : (s == nil || s == "add") ? 0 : tab
       if t != tab { dir = t >= tab ? 1 : -1; TabEnter.switched = true; tab = t }
     }
     // the picker was closed half way through the 操作演示: start again from the + button
-    .onChange(of: store.route) { _, r in
+    .onChangeC(of: store.route) { _, r in
       if r == nil, let s = store.tourStep, Store.pickerTourSteps.contains(s) { store.tourStep = "add" }
     }
   }
@@ -188,7 +188,7 @@ struct RootView: View {
   // Scripted walkthroughs used to record the promo clips in CI (-atlasDemo <name>).
   func go(_ t: Int) { dir = t >= tab ? 1 : -1; TabEnter.switched = true; tab = t }
   func wait(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
-  func swipe(_ id: String?) { withAnimation(.spring(duration: 0.55, bounce: 0)) { store.activeID = id } }
+  func swipe(_ id: String?) { withAnimation(.springC(duration: 0.55, bounce: 0)) { store.activeID = id } }
   @MainActor func runDemo(_ name: String) async {
     await wait(3.2)
     switch name {
@@ -220,14 +220,14 @@ struct RootView: View {
 
   func sheet(_ r: Route) -> some View {
     SheetHost(route: r)
-      .environment(store)
+      .environmentObject(store)
       .presentationDragIndicator(.visible)
       .presentationCornerRadius(34)
   }
 }
 
 struct SheetHost: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let route: Route
   var body: some View {
     switch route {
@@ -246,7 +246,7 @@ struct SheetHost: View {
 }
 
 struct AccountFormHost: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   let id: String
   var body: some View {
     if let a = store.account(id) { AccountForm(existing: a) }
@@ -254,7 +254,7 @@ struct AccountFormHost: View {
 }
 
 struct ToastView: View {
-  @Environment(Store.self) var store
+  @EnvironmentObject var store: Store
   var body: some View {
     if let t = store.toast {
       HStack(spacing: 12) {
@@ -278,7 +278,7 @@ struct ToastView: View {
       .gesture(DragGesture().onEnded { v in if v.translation.height < -10 { withAnimation(Motion.snappy) { store.toast = nil } } })
       // 2.6: a tip (plain line, no button) does its thing when tapped
       .onTapGesture { if t.tap { store.toastAction?(); withAnimation(Motion.snappy) { store.toast = nil } } }
-      .sensoryFeedback(.success, trigger: t.id)
+      .hapticC(.success, trigger: t.id)
     }
   }
 }
@@ -335,11 +335,10 @@ struct TabEnter: ViewModifier {
     // Scoped animation: only the opacity/offset animate. The page's own layout (large title,
     // scroll insets) is never pulled into the spring, so the title doesn't slide around.
     content
-      .animation(fade ? Motion.tabSwitch : Motion.tab) {
-        $0.opacity(opacity).offset(x: shown || reduceMotion ? 0 : dir * (fade ? 24 : 28))
-      }
+      .opacity(opacity).offset(x: shown || reduceMotion ? 0 : dir * (fade ? 24 : 28))
+      .animation(fade ? Motion.tabSwitch : Motion.tab, value: shown)
       .onAppear { if !shown && index == tab { shown = true } }
-      .onChange(of: tab) { old, t in
+      .onChangeC(of: tab) { old, t in
         selected = t == index
         if t == index { shown = true }
         else if old == index {

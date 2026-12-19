@@ -24,16 +24,15 @@ enum OfficialBackgrounds {
 
 /// The own-picture store and the decoded-image cache for every card face.
 @MainActor
-@Observable
-final class CardPics {
+final class CardPics: ObservableObject {
   static let shared = CardPics()
   /// bumped when a picture arrives (picked, or downloaded by sync): cards that read it draw again
-  private(set) var rev = 0
-  @ObservationIgnored private var cache: [String: UIImage] = [:]
-  @ObservationIgnored private var missing: Set<String> = []
+  @Published private(set) var rev = 0
+  private var cache: [String: UIImage] = [:]
+  private var missing: Set<String> = []
   /// 2.8: representative colour of each picture by "pic:<id>" / "bg:<id>", filled off the main thread (cardTint)
-  private(set) var tints: [String: String] = [:]
-  @ObservationIgnored private var tintAsked: Set<String> = []   // so a card with a picture from another device doesn't hit the disk every frame
+  @Published private(set) var tints: [String: String] = [:]
+  private var tintAsked: Set<String> = []   // so a card with a picture from another device doesn't hit the disk every frame
 
   nonisolated static var dir: URL {
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("pics", isDirectory: true)
