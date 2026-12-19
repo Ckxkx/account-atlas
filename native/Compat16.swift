@@ -61,3 +61,11 @@ extension View {
     if #available(iOS 16.4, *) { presentationCornerRadius(r) } else { self }
   }
 }
+
+/// iOS 17's CASpringAnimation(perceptualDuration:bounce: 0): a critically damped spring of that response
+func springAnimC(_ d: Double) -> CASpringAnimation {
+  let a = CASpringAnimation()
+  let w = 2 * Double.pi / d
+  a.mass = 1; a.stiffness = w * w; a.damping = 2 * w; a.initialVelocity = 0
+  return a
+}

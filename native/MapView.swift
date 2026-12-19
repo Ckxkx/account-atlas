@@ -525,7 +525,7 @@ final class MapThreadsView: UIView {
         let to = MapThreadsView.path(s)
         // the same spring as the nodes (Motion.mapMove), from wherever the thread is drawn right now
         if let from, from != to {
-          let a = CASpringAnimation(perceptualDuration: 0.62, bounce: 0)
+          let a = springAnimC(0.62)
           a.keyPath = "path"; a.fromValue = from; a.toValue = to
           a.duration = a.settlingDuration; a.beginTime = now
           l.add(a, forKey: "move")
@@ -544,7 +544,7 @@ final class MapThreadsView: UIView {
         let now = CACurrentMediaTime()
         for s in specs {
           guard let l = layers[s.id] else { continue }
-          let a = CASpringAnimation(perceptualDuration: 0.75, bounce: 0)
+          let a = springAnimC(0.75)
           a.keyPath = "strokeEnd"
           a.fromValue = 0; a.toValue = 1
           a.duration = a.settlingDuration
