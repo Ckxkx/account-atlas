@@ -309,7 +309,7 @@ fun footNote(i: Identity): String {
   if (i.isLogin) {
     val b = Store.bindsOf(i)
     if (b.isNotEmpty()) return "绑定 " + Store.title(b[0]) + (if (b.size > 1) " 等 ${b.size} 个" else "")
-    return i.notes.ifEmpty { if (i.isApple) "Apple ID" else if (i.isQQ) "QQ 号" else if (i.isFacebook) "Facebook" else if (i.isAlipay) "支付宝账号" else "微信号" }
+    return i.notes.ifEmpty { if (i.isApple) "Apple ID" else if (i.isQQ) "QQ 号" else if (i.isWechat) "微信号" else providerName(i.provider) }
   }
   val ap = if (i.isAppleID) "Apple ID" else ""
   if (i.isPhone) {
@@ -489,7 +489,16 @@ fun kindIcon(i: Identity): ImageVector = when {
 }
 
 @Composable
-fun LoginGlyph(i: Identity, size: Dp, color: Color = Color.White) = if (i.isApple) AppleGlyph(size, color) else if (i.isQQ) QQGlyph(size, color) else if (i.isFacebook) FacebookGlyph(size, color) else if (i.isAlipay) AlipayGlyph(size, color) else WeChatGlyph(size, color)
+fun LoginGlyph(i: Identity, size: Dp, color: Color = Color.White) {
+  when {
+    i.isApple -> AppleGlyph(size, color)
+    i.isQQ -> QQGlyph(size, color)
+    i.isFacebook -> FacebookGlyph(size, color)
+    i.isAlipay -> AlipayGlyph(size, color)
+    i.isWechat -> WeChatGlyph(size, color)
+    else -> T(providerName(i.provider).take(1), size.value * 0.9f, FontWeight.Black, color, lines = 1)
+  }
+}
 
 /** 支付宝: the character 支 (not the official logo artwork), like ICON.alipay in app.js. */
 @Composable

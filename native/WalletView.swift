@@ -21,7 +21,12 @@ struct WalletView: View {
       .scrollIndicators(.hidden)
       .tabContentEnter(0)
       .background(Glow().ignoresSafeArea())
-      .toolbar { TopButtons() }
+      .toolbar {
+        ToolbarItem(placement: .topBarTrailing) {
+          NavigationLink { OrderView() } label: { Text("排序") }
+        }
+        TopButtons()
+      }
     }
   }
 
@@ -129,7 +134,7 @@ struct KindSwitch: View {
   // system glass renderer loop and crash (flicker, black screen) on iOS 27 betas when switching 邮箱 / 手机号.
   var body: some View {
     HStack(spacing: 0) {
-      ForEach([("email", "邮箱", "envelope"), ("phone", "手机号", "simcard"), ("login", loginGroupName(store.data).replacingOccurrences(of: " ", with: ""), "bubble.left.and.bubble.right")], id: \.0) { t in
+      ForEach([("email", "邮箱", "envelope"), ("phone", "手机号", "simcard"), ("login", "社交账号", "bubble.left.and.bubble.right")], id: \.0) { t in
         let k = t.0, name = t.1, icon = t.2
         segment(kind: k, title: name, symbol: icon)
       }
@@ -180,7 +185,7 @@ struct AddCard: View {
     Button { store.route = .newIdentity(kind) } label: {
       VStack(spacing: 10) {
         Image(systemName: "plus").font(.system(size: 26, weight: .medium))
-        Text(kind == "login" ? (store.data.identities.contains(where: { $0.isFacebook || $0.isAlipay }) ? "添加微信、QQ、Facebook 或支付宝" : "添加微信、QQ 或支付宝") : store.data.identities.isEmpty ? "从一个邮箱或手机号开始" : (kind == "phone" ? "添加手机号" : "添加邮箱")).font(.system(size: 16, weight: .semibold))
+        Text(kind == "login" ? "添加社交账号" : store.data.identities.isEmpty ? "从一个邮箱或手机号开始" : (kind == "phone" ? "添加手机号" : "添加邮箱")).font(.system(size: 16, weight: .semibold))
       }
       .foregroundStyle(.secondary)
       .frame(maxWidth: .infinity, maxHeight: .infinity)

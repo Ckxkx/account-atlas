@@ -148,13 +148,28 @@ fun Segmented(options: List<Pair<String, String>>, selected: String, onPick: (St
   }
 }
 
-/** 怎么登录 / 用哪个身份: every email, phone, 微信 and QQ in one list (Apple IDs badged), and 新建 only when
- *  none fits. A value that already exists is never typed in again: 新建 picks the existing card. */
+@Composable
+private fun IdentityKindMenu(label: String, selected: String, options: List<String>, onPick: (String) -> Unit) {
+  var open by remember { mutableStateOf(false) }
+  fun name(k: String) = when (k) { "email" -> "邮箱"; "phone" -> "手机号"; else -> providerName(k) }
+  Box {
+    SettingRow(null, label, trailing = { T(name(selected), 17f, color = pal.secondary) }) { open = true }
+    DropdownMenu(open, { open = false }) {
+      options.forEach { k -> DropdownMenuItem({ Text(name(k)) }, { open = false; onPick(k) }) }
+    }
+  }
+}
+
+/** 怎么登录 / 用哪个身份: offers existing cards and reuses them when the same identity is entered. */
 @Composable
 fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
   val hap = haptics()
   val all = Store.data.identities.filter { it.type in KINDS }
-  val rank = { i: Identity -> when { i.type == "email" -> 0; i.type == "phone" -> 1; i.isAlipay -> 5; i.isFacebook -> 4; i.isQQ -> 3; else -> 2 } }
+  fun rank(i: Identity): Int = when (i.type) {
+    "email" -> 0
+    "phone" -> 1
+    else -> 2 + (LOGIN_PROVIDERS.indexOf(i.loginProvider).takeIf { it >= 0 } ?: LOGIN_PROVIDERS.size)
+  }
   val sorted = all.withIndex().sortedWith(compareBy({ rank(it.value) }, { it.index })).map { it.value }
   // 2.5: a 微信 / QQ sits right under the (first) phone or email it is bound to; unbound ones come last
   val under = sorted.filter { it.isLogin }.groupBy { l -> Store.bindsOf(l).firstOrNull()?.id }
@@ -192,7 +207,7 @@ fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
   list.forEachIndexed { k, i -> if (k > 0) Divider(); row(i, k == 0) }
   if (list.isNotEmpty()) Divider()
   Row(Modifier.fillMaxWidth().press(1f) { hap(TICK); creating = !creating }.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-    T(if (list.isEmpty()) "新建身份（邮箱、手机号、微信、QQ、Facebook 或支付宝）" else "新建身份", 16f, FontWeight.Medium, pal.accent)
+    T("新建身份", 16f, FontWeight.Medium, pal.accent)
   }
   if (creating) {
     val login = nKind in LOGIN_PROVIDERS
@@ -200,10 +215,9 @@ fun IdentityToggles(selected: List<String>, onChange: (List<String>) -> Unit) {
     val hit = Store.existing(type, if (login) nKind else null, nValue)
     val err = if (nValue.isBlank()) null else idValueError(nKind, nValue)
     Divider()
-    Box(Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
-      Segmented(listOf("email" to "邮箱", "phone" to "手机号", "wechat" to "微信", "qq" to "QQ", "facebook" to "Facebook", "alipay" to "支付宝"), nKind) { nKind = it; nVia = null }
-    }
-    Field(nValue, { nValue = it }, when (nKind) { "phone" -> "+86 138 0000 0000"; "wechat" -> "wxid 或自定义微信号"; "qq" -> "QQ 号或 QQ 邮箱"; "facebook" -> "用户名、ID、邮箱或手机号"; "alipay" -> "支付宝绑定的手机号或邮箱"; else -> "name@example.com" },
+    IdentityKindMenu("类型", nKind, listOf("email", "phone") + LOGIN_PROVIDERS) { nKind = it; nVia = null }
+    val placeholder = when (nKind) { "email" -> "name@example.com"; "phone" -> "+86 138 0000 0000"; else -> loginPlaceholder(nKind) }
+    Field(nValue, { nValue = it }, placeholder,
       when (nKind) { "phone" -> KeyboardType.Phone; "email" -> KeyboardType.Email; "qq", "facebook", "alipay" -> KeyboardType.Ascii; else -> KeyboardType.Text })
     if (hit != null) T("已经有这个身份了（${Store.title(hit)}），会直接选上它。", 13f, color = pal.secondary, modifier = Modifier.padding(horizontal = 16.dp))
     else if (err != null && nValue.length > 2) T(err, 13f, color = pal.secondary, modifier = Modifier.padding(horizontal = 16.dp))
@@ -243,8 +257,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
   var type by remember { mutableStateOf(existing?.type ?: type0) }
   var value by remember { mutableStateOf(existing?.value ?: "") }
   var label by remember { mutableStateOf(existing?.label ?: "") }
-  // 2.4: 微信, QQ (and Facebook) are the only login cards; an Apple ID is a flag on its email / phone
-  var provider by remember { mutableStateOf(existing?.provider?.takeIf { it in LOGIN_PROVIDERS } ?: "wechat") }
+  var provider by remember { mutableStateOf(existing?.loginProvider ?: "wechat") }
   // 2.5: a 微信 / QQ can be bound to several (a phone and the QQ mailbox); from a phone's 「添加绑定的 QQ / 微信」 it starts bound to it
   var binds by remember { mutableStateOf(existing?.bindIds?.filter { v -> Store.identity(v)?.let { !it.isLogin } == true } ?: listOfNotNull(presetVia)) }
   var addNew by remember { mutableStateOf(false) }   // a number / address not in the list yet
@@ -288,6 +301,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
     login && provider == "qq" -> "10001"
     login && provider == "facebook" -> "atlas.fb"
     login && provider == "alipay" -> "138 0000 0000"
+    login && provider != "wechat" -> "atlas_user"
     login -> "wxid_atlas"
     type == "email" -> "name@example.com"
     else -> "+86 138 0000 0000"
@@ -299,7 +313,7 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
   val valid = value.isNotBlank() && err == null && dup == null && viaNewErr == null
   fun autoColor() {
     if (colorTouched) return
-    color = if (type == "login") providerColor(provider) else if (color in BRAND_SKINS.map { it.first }) defaultColor else color
+    color = if (type == "login") providerColor(provider) else if (color in BRAND_SKINS.map { it.first } || LOGIN_PROVIDERS.any { providerColor(it) == color }) defaultColor else color
   }
 
   fun save() {
@@ -343,26 +357,22 @@ fun IdentityForm(existing: Identity?, type0: String, defaultColor: String, prese
         Box(Modifier.padding(horizontal = 16.dp).padding(top = 18.dp)) {
           Segmented(listOf("email" to "邮箱", "phone" to "手机号", "login" to "社交账号"), type) { type = it; autoColor() }
         }
-        if (login) Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          LOGIN_PROVIDERS.forEach { p ->
-            val on = provider == p
-            val c = hex(providerColor(p))
-            Row(Modifier.weight(1f).height(40.dp).press(0.95f) { if (!on) { hap(TICK); provider = p; autoColor() } }.clip(CircleShape)
-              .background(if (on) c.copy(alpha = 0.18f) else pal.glass).border(if (on) 1.5.dp else 0.dp, if (on) c else Color.Transparent, CircleShape),
-              horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-              LoginGlyph(Identity("_", "login", provider = p), 18.dp, if (on) c else pal.secondary)
-              Spacer(Modifier.width(6.dp))
-              T(providerName(p), 15f, FontWeight.SemiBold, if (on) pal.primary else pal.secondary, lines = 1)
-            }
+        if (login) FormGroup {
+          IdentityKindMenu("登录平台", provider, (LOGIN_PROVIDERS + provider).distinct()) { p ->
+            if (provider != p) { hap(TICK); provider = p; autoColor() }
           }
         }
-        FormGroup(when { login && provider == "qq" -> "QQ 号"; login && provider == "facebook" -> "Facebook 账号"; login && provider == "alipay" -> "支付宝账号"; login -> "微信号"; type == "email" -> "地址"; else -> "号码" },
+        val fieldTitle = when {
+          login && provider == "qq" -> "QQ 号"
+          login && provider == "wechat" -> "微信号"
+          login -> providerName(provider) + "账号"
+          type == "email" -> "地址"
+          else -> "号码"
+        }
+        FormGroup(fieldTitle,
           when { dup != null -> "已经有这个身份了（${Store.title(dup)}），不用重复添加。"; err != null && value.length > 2 -> err; else -> null }) {
           Field(value, { value = it }, when {
-            login && provider == "qq" -> "QQ 号或 QQ 邮箱"
-            login && provider == "facebook" -> "用户名、ID、邮箱或手机号"
-            login && provider == "alipay" -> "支付宝绑定的手机号或邮箱"
-            login -> "wxid 或自定义微信号"
+            login -> loginPlaceholder(provider)
             type == "email" -> "name@example.com"
             else -> "+86 138 0000 0000"
           }, if (login && (provider == "qq" || provider == "facebook" || provider == "alipay")) KeyboardType.Ascii else if (login) KeyboardType.Text else if (type == "email") KeyboardType.Email else KeyboardType.Phone)

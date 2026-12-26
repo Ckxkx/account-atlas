@@ -67,13 +67,20 @@ enum LocalKeychain {
     return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
   }
   @discardableResult static func put(_ service: String, _ account: String, _ data: Data) -> Bool {
-    SecItemDelete(base(service, account) as CFDictionary)
     var q = base(service, account)
+    let values = [kSecValueData as String: data] as CFDictionary
+    let status = SecItemUpdate(q as CFDictionary, values)
+    if status == errSecSuccess { return true }
+    guard status == errSecItemNotFound else { return false }
     q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
     q[kSecValueData as String] = data
-    return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    let added = SecItemAdd(q as CFDictionary, nil)
+    return added == errSecSuccess || (added == errSecDuplicateItem && SecItemUpdate(base(service, account) as CFDictionary, values) == errSecSuccess)
   }
-  static func remove(_ service: String, _ account: String) { SecItemDelete(base(service, account) as CFDictionary) }
+  @discardableResult static func remove(_ service: String, _ account: String) -> Bool {
+    let status = SecItemDelete(base(service, account) as CFDictionary)
+    return status == errSecSuccess || status == errSecItemNotFound
+  }
   static func all(_ service: String) -> [(String, Data)] {
     var q = base(service)
     q[kSecReturnData as String] = true; q[kSecReturnAttributes as String] = true; q[kSecMatchLimit as String] = kSecMatchLimitAll
@@ -94,7 +101,7 @@ enum PwSync {
   /// bumped on every change, so 「加入同步」 counts redraw
   static var version = 0
 
-  static var syncOn: Bool { UserDefaults.standard.string(forKey: "atlas.sync") != nil }
+  static var syncOn: Bool { SyncStorage.hasConnection }
   private static func now() -> Int64 { Int64(Date().timeIntervalSince1970 * 1000) }
   private static func schedule() { Task { @MainActor in Sync.shared?.schedule() } }
 
@@ -111,8 +118,22 @@ enum PwSync {
   private static func set(_ id: String, _ x: PwItem) { var m = book(); m[id] = x; put(m) }
 
   /// a password was saved here: its value when sync is on, otherwise only the fact that it changed (held)
-  static func noteSaved(_ id: String, _ pw: String) { set(id, PwItem(p: syncOn ? pw : nil, u: now())); schedule() }
-  static func noteDeleted(_ id: String) { set(id, PwItem(p: nil, u: now(), d: true)); schedule() }
+  static func noteSaved(_ id: String, _ pw: String) { noteSaved([id: pw]) }
+  static func noteSaved(_ passwords: [String: String]) {
+    guard !passwords.isEmpty else { return }
+    let enabled = syncOn, time = now()
+    var merged = book()
+    for (id, password) in passwords { merged[id] = PwItem(p: enabled ? password : nil, u: time) }
+    put(merged); schedule()
+  }
+  static func noteDeleted(_ id: String) { noteDeleted([id]) }
+  static func noteDeleted(_ ids: [String]) {
+    guard !ids.isEmpty else { return }
+    var merged = book()
+    let time = now()
+    for id in ids { merged[id] = PwItem(p: nil, u: time, d: true) }
+    put(merged); schedule()
+  }
   /// 加入同步: an older password read after Face ID. Keeps its time when it was held.
   static func adopt(_ id: String, _ pw: String) {
     let old = book()[id]

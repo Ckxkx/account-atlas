@@ -30,6 +30,8 @@ sealed class Route {
   data object Share : Route()
   /** 分类管理 opened from the account form's 编辑分类… */
   data object Categories : Route()
+  data object CardOrder : Route()
+  data object ImportPasswords : Route()
 }
 
 data class Entry(val key: Long, val route: Route)

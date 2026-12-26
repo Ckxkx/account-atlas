@@ -443,6 +443,8 @@ fun SheetHost(r: Route) {
     Route.Profile -> ProfileEditor()
     Route.Share -> ShareSheet()
     Route.Categories -> CategoriesPage(null)
+    Route.CardOrder -> OrderPage(backLabel = "卡包") { Store.pop() }
+    Route.ImportPasswords -> CSVImportPage()
   }
 }
 

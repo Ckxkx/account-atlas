@@ -143,6 +143,7 @@ struct SettingsSheet: View {
         // 2.6: exporting always asks for Face ID / passcode first, then offers a password for the file
         Button { Task { if await lock.require("导出备份") { exportForm = true } } } label: { Label("导出备份", systemImage: "square.and.arrow.up") }
         Button { importing = true } label: { Label("导入备份", systemImage: "square.and.arrow.down") }
+        NavigationLink { CSVImportView() } label: { Label("导入密码 CSV", systemImage: "tablecells") }
         if let t = store.restoreTitle {
           Button { askRestore = true } label: {
             HStack {

@@ -453,6 +453,8 @@ fun BackupPage(back: () -> Unit) {
         SettingRow(Icons.Outlined.Upload, "导出备份") { act?.let { AppLock.require(it, "导出备份") { askExport = true } } }
         Divider()
         SettingRow(Icons.Outlined.Download, "导入备份") { AppLock.expectReturn(); importer.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+        Divider()
+        SettingRow(Icons.Outlined.Download, "导入密码 CSV") { Store.push(Route.ImportPasswords) }
         Store.restoreTitle()?.let { t ->
           Divider()
           SettingRow(Icons.Outlined.Restore, t, trailing = {
@@ -506,9 +508,9 @@ fun BackupPage(back: () -> Unit) {
 
 /** Long-press a row and drag it; the first card in each group shows first in the wallet. */
 @Composable
-fun OrderPage(back: () -> Unit) {
+fun OrderPage(backLabel: String = "我的", back: () -> Unit) {
   Column {
-    SheetBar("我的", "卡片顺序", null, onLeft = back, leftIcon = true)
+    SheetBar(backLabel, "卡片顺序", null, onLeft = back, leftIcon = true)
     FormScroll {
       // the hint goes under the last group that has cards
       val last = listOf("login", "phone", "email").firstOrNull { t -> Store.data.identities.any { it.type == t } }

@@ -122,8 +122,21 @@ object PwSync {
   private fun set(id: String, item: PwItem) { put(book() + (id to item)) }
 
   /** a password was saved here: its value when sync is on, otherwise only the fact that it changed (held) */
-  fun noteSaved(id: String, pw: String) { set(id, if (Sync.on) PwItem(pw, nowMS().toLong()) else PwItem(null, nowMS().toLong())); Sync.schedule() }
-  fun noteDeleted(id: String) { set(id, PwItem(null, nowMS().toLong(), true)); Sync.schedule() }
+  fun noteSaved(id: String, pw: String) = noteSaved(mapOf(id to pw))
+  fun noteSaved(passwords: Map<String, String>) {
+    if (passwords.isEmpty()) return
+    val enabled = Sync.on
+    val time = nowMS().toLong()
+    put(book() + passwords.mapValues { (_, password) -> PwItem(if (enabled) password else null, time) })
+    Sync.schedule()
+  }
+  fun noteDeleted(id: String) = noteDeleted(listOf(id))
+  fun noteDeleted(ids: Collection<String>) {
+    if (ids.isEmpty()) return
+    val time = nowMS().toLong()
+    put(book() + ids.associateWith { PwItem(null, time, true) })
+    Sync.schedule()
+  }
   /** 加入同步: an older password read from the vault after authentication. Keeps its time when it was held. */
   fun adopt(id: String, pw: String) {
     val old = book()[id]

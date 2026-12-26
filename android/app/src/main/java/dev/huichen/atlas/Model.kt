@@ -98,7 +98,8 @@ data class Identity(
   /** 3.0: 支付宝, whose account is a phone number or an email */
   val isAlipay get() = isLogin && provider == "alipay"
   /** 微信, and any login whose provider this build doesn't know (as before) */
-  val isWechat get() = isLogin && !isApple && !isQQ && !isFacebook && !isAlipay
+  val loginProvider get() = provider?.takeIf { it.isNotBlank() } ?: "wechat"
+  val isWechat get() = isLogin && loginProvider == "wechat"
 }
 
 // MARK: 2.4 — one identity per email / phone; Apple ID is a flag on it (mirrors app.js / Model.swift)
@@ -123,7 +124,8 @@ fun idKey(type: String, provider: String?, value: String): String? {
       "qq" -> "q:" + (if (v.contains('@')) normEmail(v) else v.filter { it in '0'..'9' })
       "alipay" -> "z:" + (if (v.contains('@')) normEmail(v) else normPhone(v))
       "facebook" -> "f:" + (if (v.contains('@')) normEmail(v) else if (digitsy(v)) normPhone(v) else v.lowercase())
-      else -> "w:" + v.lowercase()
+      null, "", "wechat" -> "w:" + v.lowercase()
+      else -> "login:$provider:" + v.lowercase()
     }
     else -> null
   }
@@ -211,7 +213,7 @@ fun maskValue(i: Identity): String {
     val parts = v.split("@", limit = 2)
     return parts[0].take(2) + "•••" + (if (parts.size > 1) "@" + parts[1] else "")
   }
-  if (i.isWechat || (i.isFacebook && !digitsy(v))) return v.take(2) + "•••"
+  if (i.isLogin && !i.isQQ && !i.isApple && !i.isAlipay && !(i.isFacebook && digitsy(v))) return v.take(2) + "•••"
   val digits = v.filter { it.isDigit() }
   return if (digits.length > 7) "••• •••• " + digits.takeLast(4) else if (digits.length >= 4) "•••" + digits.takeLast(2) else "••••"
 }
@@ -266,7 +268,8 @@ fun idValueError(kind: String, value: String): String? {
     "qq" -> if (validLogin("qq", v)) null else "QQ 号是 5 到 12 位数字，或填 QQ 邮箱"
     "alipay" -> if (v.isEmpty()) "填一下支付宝账号（手机号或邮箱）" else if (validLogin("alipay", v)) null else "支付宝账号是手机号或邮箱"
     "facebook" -> if (v.isEmpty()) "填一下 Facebook 用户名、ID、邮箱或手机号" else if (validLogin("facebook", v)) null else "邮箱地址格式不对"
-    else -> if (v.isEmpty()) "填一下微信号" else null
+    "wechat" -> if (v.isEmpty()) "填一下微信号" else null
+    else -> if (v.isEmpty()) "填一下${providerName(kind)}账号" else null
   }
 }
 
@@ -285,12 +288,24 @@ fun picIds(d: AtlasData): Set<String> = d.identities.mapNotNull { it.pic?.takeIf
 val KINDS = listOf("email", "phone", "login")
 fun kindRank(t: String) = KINDS.indexOf(t).let { if (it < 0) KINDS.size else it }
 
-fun providerName(p: String?) = when (p) { "apple" -> "Apple 账户"; "qq" -> "QQ"; "facebook" -> "Facebook"; "alipay" -> "支付宝"; else -> "微信" }   // apple: pre-2.4 data only
-fun providerColor(p: String?) = when (p) { "apple" -> "#1d1d1f"; "qq" -> "#12b7f5"; "facebook" -> "#1877f2"; "alipay" -> "#1677ff"; else -> "#07c160" }
-/** The login cards you can make, in picker order. */
-val LOGIN_PROVIDERS = listOf("wechat", "qq", "facebook", "alipay")
-/** The login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card (mirrors app.js lgGroup). */
-fun loginGroupName(d: AtlasData) = if (d.identities.any { it.isFacebook || it.isAlipay }) "社交账号" else "微信 / QQ"
+private val loginPlatforms = linkedMapOf(
+  "wechat" to ("微信" to "#07c160"), "qq" to ("QQ" to "#12b7f5"), "alipay" to ("支付宝" to "#1677ff"),
+  "weibo" to ("微博" to "#d84332"), "xiaohongshu" to ("小红书" to "#df2949"), "bilibili" to ("哔哩哔哩" to "#0077a6"),
+  "douyin" to ("抖音" to "#252431"), "dingtalk" to ("钉钉" to "#176be7"),
+  "github" to ("GitHub" to "#24292f"), "google" to ("Google" to "#245db0"), "microsoft" to ("Microsoft" to "#0067b8"),
+  "instagram" to ("Instagram" to "#b83289"), "x" to ("X" to "#262626"), "facebook" to ("Facebook" to "#1877f2"),
+  "discord" to ("Discord" to "#5865f2"), "telegram" to ("Telegram" to "#157faf"), "tiktok" to ("TikTok" to "#34303f"),
+)
+val LOGIN_PROVIDERS = loginPlatforms.keys.toList()
+fun providerName(p: String?) = if (p == "apple") "Apple 账户" else loginPlatforms[p.orEmpty().ifEmpty { "wechat" }]?.first ?: "社交账号"
+fun providerColor(p: String?) = if (p == "apple") "#1d1d1f" else loginPlatforms[p.orEmpty().ifEmpty { "wechat" }]?.second ?: "#636366"
+fun loginPlaceholder(p: String) = when (p) {
+  "wechat" -> "wxid 或自定义微信号"
+  "qq" -> "QQ 号或 QQ 邮箱"
+  "alipay" -> "支付宝绑定的手机号或邮箱"
+  else -> "用户名、ID、邮箱或手机号"
+}
+fun loginGroupName(d: AtlasData) = if (d.identities.any { it.isLogin && it.loginProvider !in listOf("wechat", "qq") }) "社交账号" else "微信 / QQ"
 /** A QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice. */
 fun autoBinds(d: AtlasData, provider: String?, value: String): List<String> {
   val v = value.trim(); val out = ArrayList<String>()

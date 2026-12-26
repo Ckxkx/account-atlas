@@ -419,6 +419,8 @@ struct LoginGlyph: View {
       Text("支").font(.system(size: size * 0.95, weight: .heavy)).fixedSize()
     } else if provider == "facebook" {
       FacebookF().frame(width: size * 1.15, height: size * 1.15)
+    } else if provider != "wechat" && provider != "apple" {
+      Text(String(loginName(provider).prefix(1))).font(.system(size: size * 0.95, weight: .heavy)).fixedSize()
     } else {
       Image(systemName: provider == "apple" ? "apple.logo" : (filled ? "bubble.left.and.bubble.right.fill" : "bubble.left.and.bubble.right"))
         .font(.system(size: size, weight: provider == "apple" ? .semibold : .medium))
@@ -542,7 +544,8 @@ struct WalletCard: View {
     if i.isLogin {
       let b = store.binds(i)
       if let v = b.first { return "绑定 " + store.title(v) + (b.count > 1 ? " 等 \(b.count) 个" : "") }
-      return i.notes.isEmpty ? (i.isApple ? "Apple ID" : i.isQQ ? "QQ 号" : i.isFacebook ? "Facebook" : i.isAlipay ? "支付宝账号" : "微信号") : i.notes
+      let label = i.isApple ? "Apple ID" : i.isQQ ? "QQ 号" : i.loginProvider == "wechat" ? "微信号" : loginName(i.loginProvider)
+      return i.notes.isEmpty ? label : i.notes
     }
     let ap = i.isAppleID ? "Apple ID" : ""
     if i.isPhone {

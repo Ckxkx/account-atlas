@@ -75,13 +75,14 @@ import java.time.ZoneId
 import kotlin.math.abs
 
 @Composable
-fun TopButtons(leading: (@Composable () -> Unit)? = null) {
+fun TopButtons(beforeActions: (@Composable () -> Unit)? = null, leading: (@Composable () -> Unit)? = null) {
   var menu by remember { mutableStateOf(false) }
   val hap = haptics()
   Row(Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.statusBars).padding(horizontal = 12.dp, vertical = 4.dp),
     horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) {
     // 3.0: 设置 is the 我的 tab now (no ⋯ button); a page may put its own button on the left (全部 App: 排列方式)
     if (leading != null) { leading(); Spacer(Modifier.weight(1f)) }
+    if (beforeActions != null) { beforeActions(); Spacer(Modifier.width(8.dp)) }
     val light = Store.theme == "light"
     RoundButton(Modifier.onGloballyPositioned { ThemeFX.origin = it.boundsInRoot().center }, onClick = {
       hap(TICK); val t = if (Store.theme == "light") "dark" else "light"
@@ -120,7 +121,10 @@ fun LargeTitle(title: String, sub: String? = null) {
 fun WalletScreen() {
   val s = rememberScrollState()
   Column(Modifier.fillMaxSize().verticalScroll(s)) {
-    TopButtons()
+    TopButtons(beforeActions = {
+      T("排序", 15f, FontWeight.SemiBold, pal.accent,
+        Modifier.press(0.94f) { Store.push(Route.CardOrder) }.padding(horizontal = 9.dp, vertical = 9.dp))
+    })
     val d = Store.data
     val e = d.identities.count { it.type == "email" }; val p = d.identities.count { it.type == "phone" }
     val l = d.identities.count { it.isLogin }; val a = d.accounts.size
@@ -146,7 +150,7 @@ fun KindSwitch(modifier: Modifier) {
     val x by animateDpAsState(seg * KINDS.indexOf(Store.kind).coerceAtLeast(0), calm(), label = "thumb")
     Box(Modifier.offset(x = x).width(seg).fillMaxSize().shadow(6.dp, CircleShape).clip(CircleShape).background(if (pal.dark) hex("#3a3a3c") else Color.White))
     Row(Modifier.fillMaxSize()) {
-      listOf(Triple("email", "邮箱", Icons.Outlined.Email), Triple("phone", "手机号", Icons.Outlined.SimCard), Triple("login", loginGroupName(Store.data).replace(" ", ""), Icons.Outlined.Key)).forEach { (k, name, icon) ->
+      listOf(Triple("email", "邮箱", Icons.Outlined.Email), Triple("phone", "手机号", Icons.Outlined.SimCard), Triple("login", "社交账号", Icons.Outlined.Key)).forEach { (k, name, icon) ->
         val on = Store.kind == k
         val c = if (on) pal.primary else pal.secondary
         Row(Modifier.weight(1f).fillMaxSize().press(1f) { if (!on) { hap(TICK); Store.setKind(k) } },
@@ -218,7 +222,7 @@ fun AddCard(kind: String, modifier: Modifier = Modifier) {
       Icon(Icons.Filled.Add, null, Modifier.size(30.dp), tint = pal.secondary)
       Spacer(Modifier.height(10.dp))
       T(when {
-        kind == "login" -> if (Store.data.identities.any { it.isFacebook || it.isAlipay }) "添加微信、QQ、Facebook 或支付宝" else "添加微信、QQ 或支付宝"
+        kind == "login" -> "添加社交账号"
         Store.data.identities.isEmpty() -> "从一个邮箱或手机号开始"
         kind == "phone" -> "添加手机号"
         else -> "添加邮箱"

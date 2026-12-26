@@ -51,6 +51,8 @@ class SyncError(msg: String) : Exception(msg)
 object Sync {
   const val FILE = "atlas.enc.json"
   const val DESC = "账号星图 · 加密数据（只有同步密码能解开）"
+  private const val LEGACY_CONF = "atlas.sync"
+  private const val SEALED_CONF = "atlas.sync.sealed"
   var state by mutableStateOf("off")     // off | idle | syncing | error
   var err by mutableStateOf("")
   var at by mutableDoubleStateOf(0.0)
@@ -71,16 +73,20 @@ object Sync {
   }
 
   fun init() {
-    val s = Store.prefs().getString("atlas.sync", null) ?: return
-    val c = runCatching { JSON.decodeFromString(SyncConf.serializer(), s) }.getOrNull() ?: return
+    val prefs = Store.prefs()
+    val secure = KeystoreBox.open(SEALED_CONF, prefs.getString(SEALED_CONF, null))?.toString(Charsets.UTF_8)?.let(::decodeConf)
+    val c = secure ?: prefs.getString(LEGACY_CONF, null)?.let(::decodeConf) ?: return
+    if (secure != null) prefs.edit().remove(LEGACY_CONF).apply() else persistConf(c)
     conf = c; at = c.at ?: 0.0; state = "idle"
     key = runCatching { AtlasCrypto.unb64(c.key) }.getOrNull()
     if (key == null) { state = "error"; err = "本机的同步信息损坏，请重新开启" }
   }
-  private fun persistConf() {
-    val c = conf
-    if (c != null) Store.prefs().edit().putString("atlas.sync", JSON.encodeToString(SyncConf.serializer(), c)).apply()
-    else Store.prefs().edit().remove("atlas.sync").apply()
+  private fun decodeConf(text: String): SyncConf? = runCatching { JSON.decodeFromString(SyncConf.serializer(), text) }.getOrNull()
+
+  private fun persistConf(c: SyncConf): Boolean {
+    val raw = JSON.encodeToString(SyncConf.serializer(), c).toByteArray(Charsets.UTF_8)
+    val sealed = KeystoreBox.seal(SEALED_CONF, raw) ?: return false
+    return Store.prefs().edit().putString(SEALED_CONF, sealed).remove(LEGACY_CONF).commit()
   }
 
   // MARK: api (blocking, call on IO)
@@ -309,7 +315,8 @@ object Sync {
         }
         break
       }
-      state = "idle"; err = ""; at = nowMS(); conf = conf?.copy(at = at); persistConf()
+      state = "idle"; err = ""; at = nowMS(); conf = conf?.copy(at = at)
+      conf?.let { persistConf(it) }
       syncPics(c, k, synced)
       syncPw(c, k)
     } catch (e: Exception) {
@@ -432,9 +439,11 @@ object Sync {
       val made = withContext(Dispatchers.IO) { api("/gists", "POST", filesBody(content, public = false), token, prov) } as? JsonObject
       gid = idOf(made?.get("id"))
     }
-    conf = SyncConf(prov, token, salt, AtlasCrypto.b64(k), gid, 0.0, base, if (dav) u else null)
+    val connection = SyncConf(prov, token, salt, AtlasCrypto.b64(k), gid, 0.0, base, if (dav) u else null)
+    if (!persistConf(connection)) throw SyncError("无法把同步凭据保存到系统钥匙串，请解锁设备后重试")
+    conf = connection
     clearUploadedPics()
-    key = k; persistConf(); state = "idle"
+    key = k; state = "idle"
     conf?.let { SavedConns.remember(saved(it, pass.ifEmpty { null })) }
     run()
     return found
@@ -454,8 +463,12 @@ object Sync {
 
   /** 关闭同步: this device stops syncing, the connection is remembered (已保存的连接) */
   fun disable() {
+    if (!Store.prefs().edit().remove(SEALED_CONF).remove(LEGACY_CONF).commit()) {
+      Store.show("暂时无法删除同步凭据，请重试")
+      return
+    }
     conf?.let { SavedConns.remember(saved(it, null)) }
-    conf = null; key = null; state = "off"; err = ""; persistConf(); clearUploadedPics()
+    conf = null; key = null; state = "off"; err = ""; clearUploadedPics()
   }
 
   /** one tap on a saved connection: the normal enable path with the saved values */

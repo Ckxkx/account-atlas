@@ -56,15 +56,19 @@ import androidx.compose.ui.window.SecureFlagPolicy
 import androidx.fragment.app.FragmentActivity
 import java.security.KeyStore
 import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.Base64
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.coroutines.resume
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 
 /*
  * 密码: an optional password per website / App, kept in this device's Keystore.
@@ -88,7 +92,7 @@ interface PwBlobs {
   fun get(id: String): String?
   fun put(id: String, v: String): Boolean = putAll(mapOf(id to v))
   fun putAll(values: Map<String, String>): Boolean
-  fun remove(id: String)
+  fun removeAll(ids: Collection<String>)
   fun clear()
   fun ids(): Set<String>
 }
@@ -145,7 +149,7 @@ private class PrefsBlobs(ctx: Context) : PwBlobs {
   override fun putAll(values: Map<String, String>): Boolean = p.edit().apply {
     for ((id, blob) in values) putString(id, blob)
   }.commit()
-  override fun remove(id: String) { p.edit().remove(id).commit() }
+  override fun removeAll(ids: Collection<String>) { p.edit().apply { ids.forEach { remove(it) } }.commit() }
   override fun clear() { p.edit().clear().commit() }
   override fun ids(): Set<String> = p.all.keys.toSet()
 }
@@ -167,6 +171,7 @@ private class SystemClip(ctx: Context) : ClipPort {
 object PwVault {
   const val FILE = "atlas_pw"
   private const val ALIAS = "atlas.pw.v1"
+  private const val IMPORT_PREFIX = "csv."
   private const val GCM = "AES/GCM/NoPadding"
   /** API 26-29: how long one authentication opens the key */
   private const val LEGACY_SECONDS = 15
@@ -183,20 +188,46 @@ object PwVault {
     if (clip == null) clip = SecretClip(SystemClip(ctx))
     PwSync.init(ctx); SavedConns.init(ctx)
   }
-  private fun inVault(id: String) = PwFormat.unpack(blobs?.get(id)) != null
+  private data class Imported(val group: String, val blob: String)
+  private fun imported(raw: String?): Imported? {
+    if (raw?.startsWith("2:") != true) return null
+    val record = raw.split(':', limit = 3)
+    if (record.size != 3 || !record[1].startsWith(IMPORT_PREFIX)) return null
+    return Imported(record[1], record[2])
+  }
+  private fun inVault(id: String): Boolean {
+    val raw = blobs?.get(id)
+    return PwFormat.unpack(raw) != null || imported(raw)?.let { blobs?.get(it.group) != null } == true
+  }
+
   /** saved here, or pulled from another device and not viewed yet */
   fun has(id: String): Boolean = inVault(id) || PwSync.pending(id) != null
   /** deleted by the user (or its entry is gone): the delete syncs to the other devices */
-  fun delete(id: String) { blobs?.remove(id); PwSync.noteDeleted(id); version++ }
+  fun delete(id: String) = delete(listOf(id))
+  fun delete(ids: Collection<String>) {
+    if (ids.isEmpty()) return
+    removeLocal(ids); PwSync.noteDeleted(ids); version++
+  }
   /** sync pulled a newer password or a delete for these ids: the old copy in the Keystore goes, has() / open() use the book */
   fun applySynced(changes: Map<String, PwItem>) {
     if (changes.isEmpty()) return
-    changes.keys.forEach { blobs?.remove(it) }
+    removeLocal(changes.keys)
     version++
   }
-  fun allIds(): Set<String> = blobs?.ids() ?: emptySet()
+  fun allIds(): Set<String> = blobs?.ids()?.filterNot { it.startsWith(IMPORT_PREFIX) }?.toSet() ?: emptySet()
+  private fun removeLocal(ids: Collection<String>) {
+    val vault = blobs ?: return
+    val groups = ids.mapNotNull { imported(vault.get(it))?.group }.toSet()
+    vault.removeAll(ids + unusedImportGroups(groups, ids))
+  }
+  private fun unusedImportGroups(groups: Set<String>, removed: Collection<String> = emptySet()): Set<String> {
+    if (groups.isEmpty()) return emptySet()
+    val vault = blobs ?: return emptySet()
+    val liveGroups = (allIds() - removed.toSet()).mapNotNull { imported(vault.get(it))?.group }.toSet()
+    return groups - liveGroups
+  }
   /** passwords in the Keystore that the sync book doesn't hold yet (saved by an older build, or while sync was off) */
-  fun unsynced(): List<String> = PwSync.unsynced((blobs?.ids() ?: emptySet()).filter { inVault(it) })
+  fun unsynced(): List<String> = PwSync.unsynced(allIds().filter(::inVault))
   /** 加入同步: reads each one after authentication (one check per password on Android 11+) and adds it to the book */
   fun addToSync(act: FragmentActivity, done: (Int) -> Unit) {
     init(act)
@@ -205,9 +236,8 @@ object PwVault {
     fun next(i: Int) {
       if (i >= ids.size) { done(n); return }
       val id = ids[i]
-      val (iv, ct) = PwFormat.unpack(blobs?.get(id)) ?: return next(i + 1)
-      withCipher(act, "加入同步（${i + 1}/${ids.size}）", Cipher.DECRYPT_MODE, iv) { c ->
-        runCatching { c.updateAAD(id.toByteArray()); String(c.doFinal(ct)) }.onSuccess { PwSync.adopt(id, it); n++ }
+      openLocal(act, id, "加入同步（${i + 1}/${ids.size}）", onFailure = { done(n) }) { password ->
+        PwSync.adopt(id, password); n++
         next(i + 1)
       }
     }
@@ -278,10 +308,27 @@ object PwVault {
     }
   }
 
-  private fun seal(c: Cipher, id: String, password: String): String {
-    c.updateAAD(id.toByteArray())
-    val ciphertext = c.doFinal(password.toByteArray())
+  private fun seal(c: Cipher, id: String, plain: ByteArray): String {
+    c.updateAAD(id.toByteArray(Charsets.UTF_8))
+    val ciphertext = c.doFinal(plain)
     return PwFormat.pack(c.iv, ciphertext)
+  }
+
+  private suspend fun sealAfterVerification(act: FragmentActivity, title: String, id: String, plain: ByteArray): String? =
+    suspendCancellableCoroutine { cont ->
+      withCipher(act, title, Cipher.ENCRYPT_MODE, null, onFailure = { if (cont.isActive) cont.resume(null) }) { c ->
+        if (cont.isActive) cont.resume(runCatching { seal(c, id, plain) }.getOrNull())
+      }
+    }
+
+  private fun writeNew(vault: PwBlobs, records: Map<String, String>): Boolean {
+    if (!runCatching { vault.putAll(records) }.getOrDefault(false)) {
+      // SharedPreferences can update memory even when its disk write fails.
+      vault.removeAll(records.keys)
+      return false
+    }
+    version++
+    return true
   }
 
   /** Seals all new passwords before writing any of them. Each cipher uses the platform's normal authentication. */
@@ -293,21 +340,33 @@ object PwVault {
     for ((id, password) in passwords) {
       if (!canCommit()) return false
       val title = if (passwords.size == 1) "保存密码" else "保存密码（${sealed.size + 1}/${passwords.size}）"
-      val blob = suspendCancellableCoroutine<String?> { cont ->
-        withCipher(act, title, Cipher.ENCRYPT_MODE, null, onFailure = { if (cont.isActive) cont.resume(null) }) { c ->
-          if (cont.isActive) cont.resume(runCatching { seal(c, id, password) }.getOrNull())
-        }
+      sealed[id] = sealAfterVerification(act, title, id, password.toByteArray(Charsets.UTF_8)) ?: return false
+    }
+    return canCommit() && writeNew(vault, sealed)
+  }
+
+  /** A CSV uses one verification to wrap a random batch key. Opening any record still requires Keystore authorization. */
+  suspend fun storeImported(act: FragmentActivity, passwords: Map<String, String>, canCommit: () -> Boolean): Boolean {
+    if (passwords.isEmpty()) return true
+    init(act)
+    val vault = blobs ?: return false
+    val group = IMPORT_PREFIX + newID()
+    val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+    try {
+      val wrapped = sealAfterVerification(act, "导入密码", group, bytes) ?: return false
+      if (!canCommit()) return false
+      val records = withContext(Dispatchers.Default) {
+        runCatching {
+          val batchKey = SecretKeySpec(bytes, "AES")
+          val entries = passwords.mapValues { (id, password) ->
+            val c = Cipher.getInstance(GCM).apply { init(Cipher.ENCRYPT_MODE, batchKey) }
+            "2:$group:${seal(c, id, password.toByteArray(Charsets.UTF_8))}"
+          }
+          entries + (group to wrapped)
+        }.getOrNull()
       } ?: return false
-      sealed[id] = blob
-    }
-    if (!canCommit()) return false
-    if (!runCatching { vault.putAll(sealed) }.getOrDefault(false)) {
-      // SharedPreferences may have applied the change in memory before detecting a disk failure.
-      sealed.keys.forEach { vault.remove(it) }
-      return false
-    }
-    version++
-    return true
+      return canCommit() && writeNew(vault, records)
+    } finally { bytes.fill(0) }
   }
 
   /** seals and stores [pw] for account [id] (asks for authentication). done(true) once it is stored. */
@@ -316,8 +375,13 @@ object PwVault {
     // the key is made before the prompt, so a phone without a screen lock is told so up front
     if (runCatching { key() }.isFailure) { Store.show("请先在系统设置中设置锁屏密码"); done(false); return }
     withCipher(act, "保存密码", Cipher.ENCRYPT_MODE, null, onFailure = { done(false) }) { c ->
-      val ok = runCatching { blobs?.put(id, seal(c, id, pw)) == true }.getOrDefault(false)
-      if (ok) PwSync.noteSaved(id, pw)
+      val vault = blobs
+      val previous = imported(vault?.get(id))?.group
+      val ok = runCatching { vault?.put(id, seal(c, id, pw.toByteArray(Charsets.UTF_8))) == true }.getOrDefault(false)
+      if (ok) {
+        if (previous != null) vault?.removeAll(unusedImportGroups(setOf(previous)))
+        PwSync.noteSaved(id, pw)
+      }
       version++
       if (!ok) Store.show("保存失败")
       done(ok)
@@ -327,21 +391,38 @@ object PwVault {
   /** opens account [id]'s password after authentication; [got] only runs on success */
   fun open(act: FragmentActivity, id: String, title: String, got: (String) -> Unit) {
     init(act)
-    val blob = PwFormat.unpack(blobs?.get(id))
-    if (blob == null) {
+    if (inVault(id)) {
+      openLocal(act, id, title, got = got)
+    } else {
       // from another device: shown after the same check, and moved into this device's Keystore with it
       val p = PwSync.pending(id) ?: return
       withCipher(act, title, Cipher.ENCRYPT_MODE, null) { c ->
-        runCatching { c.updateAAD(id.toByteArray()); blobs?.put(id, PwFormat.pack(c.iv, c.doFinal(p.toByteArray()))) }
+        runCatching { blobs?.put(id, seal(c, id, p.toByteArray(Charsets.UTF_8))) }
         version++
         got(p)
       }
-      return
     }
-    val (iv, ct) = blob
-    withCipher(act, title, Cipher.DECRYPT_MODE, iv) { c ->
-      runCatching { c.updateAAD(id.toByteArray()); String(c.doFinal(ct)) }
-        .onSuccess(got).onFailure { Store.show("无法解开这个密码") }
+  }
+
+  private fun openLocal(act: FragmentActivity, id: String, title: String, onFailure: () -> Unit = {}, got: (String) -> Unit) {
+    val raw = blobs?.get(id)
+    val entry = imported(raw)
+    val wrappedId = entry?.group ?: id
+    val wrapped = if (entry == null) raw else blobs?.get(wrappedId)
+    val (iv, ct) = PwFormat.unpack(wrapped) ?: return onFailure()
+    withCipher(act, title, Cipher.DECRYPT_MODE, iv, onFailure = onFailure) { c ->
+      runCatching {
+        c.updateAAD(wrappedId.toByteArray(Charsets.UTF_8))
+        val plain = c.doFinal(ct)
+        if (entry == null) String(plain, Charsets.UTF_8) else try {
+          val (recordIv, recordCt) = requireNotNull(PwFormat.unpack(entry.blob))
+          val record = Cipher.getInstance(GCM).apply {
+            init(Cipher.DECRYPT_MODE, SecretKeySpec(plain, "AES"), GCMParameterSpec(128, recordIv))
+            updateAAD(id.toByteArray(Charsets.UTF_8))
+          }
+          String(record.doFinal(recordCt), Charsets.UTF_8)
+        } finally { plain.fill(0) }
+      }.onSuccess(got).onFailure { Store.show("无法解开这个密码"); onFailure() }
     }
   }
 

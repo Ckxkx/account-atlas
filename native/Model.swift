@@ -171,7 +171,7 @@ struct Identity: Codable, Identifiable, Hashable {
   /// 3.0: 支付宝, whose account is a phone number or an email
   var isAlipay: Bool { isLogin && provider == "alipay" }
   /// "wechat" | "qq" | "facebook" | "apple" for a login card (anything unknown reads as 微信)
-  var loginProvider: String { isApple ? "apple" : isQQ ? "qq" : isFacebook ? "facebook" : isAlipay ? "alipay" : "wechat" }
+  var loginProvider: String { (provider?.isEmpty == false ? provider : nil) ?? "wechat" }
   /// 微信 / QQ / Facebook (login cards), 手机号, 邮箱
   var kindName: String { isLogin ? loginName(loginProvider) : isPhone ? "手机号" : "邮箱" }
 }
@@ -201,6 +201,7 @@ func idKey(type: String, provider: String?, value: String) -> String? {
     if provider == "qq" { return "q:" + (v.contains("@") ? normEmail(v) : v.filter { $0.isASCII && $0.isNumber }) }
     if provider == "alipay" { return "z:" + (v.contains("@") ? normEmail(v) : normPhone(v)) }
     if provider == "facebook" { return "f:" + (v.contains("@") ? normEmail(v) : digitsy(v) ? normPhone(v) : v.lowercased()) }
+    if let provider, !provider.isEmpty, provider != "wechat" { return "login:\(provider):" + v.lowercased() }
     return "w:" + v.lowercased()
   default: return nil
   }
@@ -310,18 +311,41 @@ func idValueError(_ kind: String, _ value: String) -> String? {
   case "qq": return loginValueValid(provider: "qq", value: v) ? nil : "QQ 号是 5 到 12 位数字，或填 QQ 邮箱"
   case "alipay": return v.isEmpty ? "填一下支付宝账号（手机号或邮箱）" : loginValueValid(provider: "alipay", value: v) ? nil : "支付宝账号是手机号或邮箱"
   case "facebook": return v.isEmpty ? "填一下 Facebook 用户名、ID、邮箱或手机号" : loginValueValid(provider: "facebook", value: v) ? nil : "邮箱地址格式不对"
-  default: return v.isEmpty ? "填一下微信号" : nil
+  case "wechat": return v.isEmpty ? "填一下微信号" : nil
+  default: return v.isEmpty ? "填一下\(loginName(kind))账号" : nil
   }
 }
 
 let KINDS = ["email", "phone", "login"]
-func loginDefaultColor(_ provider: String) -> String { provider == "apple" ? "#1d1d1f" : provider == "qq" ? "#12b7f5" : provider == "facebook" ? "#1877f2" : provider == "alipay" ? "#1677ff" : "#07c160" }
-/// the login cards you can make, in picker order
-let LOGIN_PROVIDERS = ["wechat", "qq", "facebook", "alipay"]
-/// a login provider in words ("apple": pre-2.4 data only)
-func loginName(_ provider: String) -> String { provider == "apple" ? "Apple 账户" : provider == "qq" ? "QQ" : provider == "facebook" ? "Facebook" : provider == "alipay" ? "支付宝" : "微信" }
-/// the login cards' group name: 微信 / QQ, or 社交账号 once there is a Facebook card (mirrors app.js lgGroup)
-func loginGroupName(_ d: AtlasData) -> String { d.identities.contains(where: { $0.isFacebook || $0.isAlipay }) ? "社交账号" : "微信 / QQ" }
+/// Platforms that can be recorded as login identities, in display order.
+private let loginPlatforms: [(id: String, name: String, color: String)] = [
+  ("wechat", "微信", "#07c160"), ("qq", "QQ", "#12b7f5"), ("alipay", "支付宝", "#1677ff"),
+  ("weibo", "微博", "#d84332"), ("xiaohongshu", "小红书", "#df2949"), ("bilibili", "哔哩哔哩", "#0077a6"),
+  ("douyin", "抖音", "#252431"), ("dingtalk", "钉钉", "#176be7"),
+  ("github", "GitHub", "#24292f"), ("google", "Google", "#245db0"), ("microsoft", "Microsoft", "#0067b8"),
+  ("instagram", "Instagram", "#b83289"), ("x", "X", "#262626"), ("facebook", "Facebook", "#1877f2"),
+  ("discord", "Discord", "#5865f2"), ("telegram", "Telegram", "#157faf"), ("tiktok", "TikTok", "#34303f"),
+]
+let LOGIN_PROVIDERS = loginPlatforms.map { $0.id }
+func loginDefaultColor(_ provider: String) -> String {
+  if provider == "apple" { return "#1d1d1f" }
+  return loginPlatforms.first { $0.id == provider }?.color ?? "#636366"
+}
+func loginName(_ provider: String) -> String {
+  if provider == "apple" { return "Apple 账户" }
+  return loginPlatforms.first { $0.id == provider }?.name ?? "社交账号"
+}
+func loginPlaceholder(_ provider: String) -> String {
+  switch provider {
+  case "wechat": return "wxid 或自定义微信号"
+  case "qq": return "QQ 号或 QQ 邮箱"
+  case "alipay": return "支付宝绑定的手机号或邮箱"
+  default: return "用户名、ID、邮箱或手机号"
+  }
+}
+func loginGroupName(_ d: AtlasData) -> String {
+  d.identities.contains { $0.isLogin && !["wechat", "qq"].contains($0.loginProvider) } ? "社交账号" : "微信 / QQ"
+}
 /// a QQ / Facebook whose value is an email (Facebook: or phone) you already have is bound to it, without typing it twice
 func autoBinds(_ d: AtlasData, provider: String?, value: String) -> [String] {
   let v = value.trimmingCharacters(in: .whitespaces)
@@ -1129,7 +1153,7 @@ final class Store {
     UserDefaults.standard.removeObject(forKey: Store.demoKey)
   }
   /// sync is on on this device (sample data is never loaded then)
-  var syncOn: Bool { UserDefaults.standard.string(forKey: "atlas.sync") != nil }
+  var syncOn: Bool { SyncStorage.hasConnection }
   /// 载入示例 is offered only while there is nothing of the user's own
   var canLoadDemo: Bool { !sandbox && !syncOn && !hasReal && !hasDemo }
   func setTourRect(_ id: String, _ r: CGRect) { if tourRects[id] != r { tourRects[id] = r } }

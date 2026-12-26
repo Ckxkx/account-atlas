@@ -19,6 +19,45 @@ struct SyncConf: Codable {
   var user: String? = nil
 }
 
+enum SyncStorage {
+  private static let legacy = "atlas.sync"
+  private static let enabled = "atlas.sync.active"
+  private static let service = "dev.huichen.atlas.syncactive"
+  private static let account = "connection"
+
+  static var hasConnection: Bool {
+    let defaults = UserDefaults.standard
+    return defaults.string(forKey: legacy) != nil || (defaults.bool(forKey: enabled) && LocalKeychain.get(service, account) != nil)
+  }
+
+  static func load() -> SyncConf? {
+    let defaults = UserDefaults.standard
+    if defaults.bool(forKey: enabled), let data = LocalKeychain.get(service, account), let conf = try? JSONDecoder().decode(SyncConf.self, from: data) {
+      defaults.removeObject(forKey: legacy)
+      return conf
+    }
+    guard let json = defaults.string(forKey: legacy), let conf = try? JSONDecoder().decode(SyncConf.self, from: Data(json.utf8)) else { return nil }
+    _ = save(conf)
+    return conf
+  }
+
+  @discardableResult static func save(_ conf: SyncConf) -> Bool {
+    guard let data = try? JSONEncoder().encode(conf), LocalKeychain.put(service, account, data) else { return false }
+    let defaults = UserDefaults.standard
+    defaults.set(true, forKey: enabled)
+    defaults.removeObject(forKey: legacy)
+    return true
+  }
+
+  static func remove() -> Bool {
+    guard LocalKeychain.remove(service, account) else { return false }
+    let defaults = UserDefaults.standard
+    defaults.removeObject(forKey: enabled)
+    defaults.removeObject(forKey: legacy)
+    return true
+  }
+}
+
 enum SyncError: LocalizedError {
   case msg(String)
   var errorDescription: String? { if case .msg(let s) = self { return s }; return nil }
@@ -54,20 +93,18 @@ final class Sync: ObservableObject {
 
   /// the saved sync provider without a Sync instance (the identity form's 卡片背景 hint); nil = sync off
   static var savedProvider: String? {
-    guard let s = UserDefaults.standard.string(forKey: "atlas.sync"), let d = s.data(using: .utf8), let c = try? JSONDecoder().decode(SyncConf.self, from: d) else { return nil }
+    guard let c = shared?.conf ?? SyncStorage.load() else { return nil }
     return c.provider ?? "github"
   }
 
   init() {
     defer { Sync.shared = self }
-    if let s = UserDefaults.standard.string(forKey: "atlas.sync"), let d = s.data(using: .utf8), let c = try? JSONDecoder().decode(SyncConf.self, from: d) {
-      conf = c; at = c.at ?? 0; state = "idle"
-      if let k = Data(base64Encoded: c.key) { key = SymmetricKey(data: k) } else { state = "error"; err = "本机的同步信息损坏，请重新开启" }
-    }
+    restoreConnection()
   }
-  private func persistConf() {
-    if let c = conf, let d = try? JSONEncoder().encode(c) { UserDefaults.standard.set(String(data: d, encoding: .utf8), forKey: "atlas.sync") }
-    else { UserDefaults.standard.removeObject(forKey: "atlas.sync") }
+  private func restoreConnection() {
+    guard conf == nil, let c = SyncStorage.load() else { return }
+    conf = c; at = c.at ?? 0; state = "idle"
+    if let k = Data(base64Encoded: c.key) { key = SymmetricKey(data: k) } else { state = "error"; err = "本机的同步信息损坏，请重新开启" }
   }
 
   // MARK: crypto
@@ -289,6 +326,7 @@ final class Sync: ObservableObject {
   }
 
   func run() async {
+    restoreConnection()
     guard let c = conf, let k = key, let store else { return }
     if c.provider == "webdav" { guard c.url != nil, c.user != nil else { return } } else if c.gistId == nil { return }
     if busy { again = true; return }
@@ -311,7 +349,8 @@ final class Sync: ObservableObject {
         }
         break
       }
-      state = "idle"; err = ""; at = nowMS(); conf?.at = at; persistConf()
+      state = "idle"; err = ""; at = nowMS(); conf?.at = at
+      if let conf { SyncStorage.save(conf) }
       // 卡片背景: own pictures ride along on WebDAV only (a gist can't hold them); never an error of the sync
       if c.provider == "webdav" { await syncPics(c, key: k) }
       await syncPw(c, key: k)
@@ -380,8 +419,9 @@ final class Sync: ObservableObject {
       gid = (made?["id"] as? String) ?? (made?["id"] as? Int).map({ String($0) })
     }
     let keyData = k.withUnsafeBytes { Data($0) }
-    conf = SyncConf(provider: prov, token: token, salt: salt, key: keyData.base64EncodedString(), gistId: gid, at: 0, url: isDav ? base : nil, user: isDav ? u : nil)
-    key = k; persistConf(); state = "idle"
+    let connection = SyncConf(provider: prov, token: token, salt: salt, key: keyData.base64EncodedString(), gistId: gid, at: 0, url: isDav ? base : nil, user: isDav ? u : nil)
+    guard SyncStorage.save(connection) else { throw SyncError.msg("无法把同步凭据保存到系统钥匙串，请解锁设备后重试") }
+    conf = connection; key = k; state = "idle"
     UserDefaults.standard.removeObject(forKey: Sync.PICS_UP)   // a new sync config: every picture is uploaded to it again
     if let c = conf { SavedConns.remember(Sync.saved(c, pass: pass.isEmpty ? nil : pass)) }
     await run()
@@ -403,8 +443,9 @@ final class Sync: ObservableObject {
 
   /// 关闭同步: this device stops syncing, the connection is remembered (已保存的连接)
   func disable() {
+    guard SyncStorage.remove() else { store?.show("暂时无法删除同步凭据，请解锁设备后重试"); return }
     if let c = conf { SavedConns.remember(Sync.saved(c, pass: nil)) }
-    conf = nil; key = nil; state = "off"; err = ""; persistConf()
+    conf = nil; key = nil; state = "off"; err = ""
     UserDefaults.standard.removeObject(forKey: Sync.PICS_UP)
   }
 
