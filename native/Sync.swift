@@ -69,16 +69,21 @@ final class Sync: ObservableObject {
   static let DESC = "账号星图 · 加密数据（只有同步密码能解开）"
   @Published var state = "off"     // off | idle | syncing | error
   @Published var err = ""
+  @Published private(set) var passwordSyncWarning = ""
   @Published var at: Double = 0
   private(set) var conf: SyncConf?
   private var key: SymmetricKey?
   private var busy = false, again = false
+  private var generation: UInt64 = 0
   private var timer: DispatchWorkItem?
+  private var authenticatedHTTP = SyncRedirectPolicy.session(authenticated: true)
+  private var rawHTTP = SyncRedirectPolicy.session(authenticated: false)
   weak var store: Store?
   /// the app's one Sync, so a password change (PwSync) can ask for a sync
   static weak var shared: Sync?
 
   var on: Bool { conf != nil }
+  var usesLocalHTTP: Bool { conf?.provider == "webdav" && conf?.url?.lowercased().hasPrefix("http://") == true }
   var provider: String { conf?.provider ?? "github" }
   /// where the file lives, for the status line: 「存放在 …」
   var place: String {
@@ -155,7 +160,7 @@ final class Sync: ObservableObject {
     }
     let name = gitee ? "Gitee" : "GitHub"
     let (data, resp): (Data, URLResponse)
-    do { (data, resp) = try await URLSession.shared.data(for: r) }
+    do { (data, resp) = try await authenticatedHTTP.data(for: r) }
     catch { throw SyncError.msg("连不上 \(name)" + (gitee ? "" : "，国内网络建议改用 Gitee")) }
     let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
     if code == 401 { throw SyncError.msg("令牌无效或已过期") }
@@ -165,10 +170,16 @@ final class Sync: ObservableObject {
   }
   private func readGist(_ id: String, token: String, prov: String, file: String = "atlas.enc.json") async throws -> String? {
     guard let g = try await api("/gists/" + id, token: token, prov: prov) as? [String: Any],
-          let files = g["files"] as? [String: Any], let f = files[file] as? [String: Any] else { return nil }
+          let files = g["files"] as? [String: Any] else { throw SyncError.msg("无法读取 Gist 文件列表") }
+    guard g["public"] as? Bool == false else { throw SyncError.msg("无法确认同步 Gist 为私密，已暂停同步") }
+    guard let f = files[file] as? [String: Any] else { return nil }
     if let c = f["content"] as? String, (f["truncated"] as? Bool) != true { return c }
-    if let raw = f["raw_url"] as? String, let u = URL(string: raw) { return String(data: try await URLSession.shared.data(from: u).0, encoding: .utf8) }
-    return nil
+    guard let raw = f["raw_url"] as? String, let url = URL(string: raw), url.scheme?.lowercased() == "https",
+          url.host != nil, url.user == nil, url.password == nil else { throw SyncError.msg("Gist 文件下载地址无效") }
+    let (data, response) = try await rawHTTP.data(from: url)
+    guard let status = (response as? HTTPURLResponse)?.statusCode, (200..<300).contains(status),
+          let text = String(data: data, encoding: .utf8) else { throw SyncError.msg("无法下载 Gist 同步文件") }
+    return text
   }
 
   // MARK: WebDAV
@@ -189,11 +200,6 @@ final class Sync: ObservableObject {
     DavPreset(id: "custom", name: "自定义", url: "", template: false, hint: ""),
   ]
   private static let DAV_PLACEHOLDERS = ["NAS地址", "你的域名", "用户名", "节点名", "地址"]
-  /// http:// only where ATS allows it with NSAllowsLocalNetworking: IP addresses, .local names, single-label names
-  static func davLocalHost(_ host: String) -> Bool {
-    let h = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
-    return h.contains(":") || h.range(of: #"^\d{1,3}(\.\d{1,3}){3}$"#, options: .regularExpression) != nil || h.hasSuffix(".local") || !h.contains(".")
-  }
   static func davHost(_ url: String?) -> String { URL(string: url ?? "")?.host ?? "WebDAV" }
   private struct Remote { var text: String?; var etag: String? = nil }
 
@@ -201,25 +207,42 @@ final class Sync: ObservableObject {
   static func davBase(_ raw: String) throws -> String {
     var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if s.isEmpty { throw SyncError.msg("请填写 WebDAV 服务器地址") }
-    if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") { s = "https://" + s }
+    if !s.lowercased().hasPrefix("http://") && !s.lowercased().hasPrefix("https://") {
+      guard !s.contains("://") else { throw SyncError.msg("服务器地址须使用 https:// 或局域网 http://") }
+      s = "https://" + s
+    }
     if !s.hasSuffix("/") { s += "/" }
     if let ph = DAV_PLACEHOLDERS.first(where: { s.contains($0) }) { throw SyncError.msg("把服务器地址里的「\(ph)」换成你自己的") }
-    guard let u = URL(string: s), let host = u.host, !host.isEmpty else { throw SyncError.msg("服务器地址格式不对") }
-    if u.scheme?.lowercased() == "http" && !davLocalHost(host) { throw SyncError.msg("外网服务器请用 https://（http 只能用于局域网地址，如 192.168.x.x 或 nas.local）") }
+    _ = try davURL(s)
     return s
   }
-  private func dav(_ url: String, method: String = "GET", body: Data? = nil, user: String, pass: String, ifMatch: String? = nil, type: String = "application/json; charset=utf-8") async throws -> (Data, HTTPURLResponse) {
-    guard let u = URL(string: url) else { throw SyncError.msg("服务器地址格式不对") }
-    var r = URLRequest(url: u)
+  private static func davURL(_ raw: String) throws -> URL {
+    guard let url = URL(string: raw), let host = url.host, !host.isEmpty,
+          let scheme = url.scheme?.lowercased(), ["http", "https"].contains(scheme),
+          url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
+      throw SyncError.msg("服务器地址请填目录 URL，账号和密码请单独填写")
+    }
+    if scheme == "http" && !DavHostPolicy.permitsHTTP(host) { throw SyncError.msg("外网 WebDAV 必须使用 HTTPS") }
+    return url
+  }
+  private func checkGeneration(_ expected: UInt64?) throws {
+    if let expected, generation != expected { throw CancellationError() }
+  }
+
+  private func dav(_ url: String, method: String = "GET", body: Data? = nil, user: String, pass: String, ifMatch: String? = nil, creating: Bool = false, type: String = "application/json; charset=utf-8", expected: UInt64? = nil) async throws -> (Data, HTTPURLResponse) {
+    try checkGeneration(expected)
+    var r = URLRequest(url: try Sync.davURL(url))
     r.httpMethod = method; r.cachePolicy = .reloadIgnoringLocalCacheData; r.timeoutInterval = 20
     r.setValue("Basic " + Data((user + ":" + pass).utf8).base64EncodedString(), forHTTPHeaderField: "Authorization")
     r.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
     if let body { r.httpBody = body; r.setValue(type, forHTTPHeaderField: "Content-Type") }
     // weak ETags (W/"…") never match If-Match, so only strong ones are sent back
     if let ifMatch, !ifMatch.hasPrefix("W/") { r.setValue(ifMatch, forHTTPHeaderField: "If-Match") }
+    if creating { r.setValue("*", forHTTPHeaderField: "If-None-Match") }
     do {
-      let (data, resp) = try await URLSession.shared.data(for: r)
+      let (data, resp) = try await authenticatedHTTP.data(for: r)
       guard let h = resp as? HTTPURLResponse else { throw SyncError.msg("连不上 WebDAV 服务器，检查服务器地址和网络") }
+      if (300..<400).contains(h.statusCode) { throw SyncError.msg("WebDAV 请求被重定向，请填写服务器的最终地址") }
       return (data, h)
     } catch let e as SyncError { throw e }
     catch let e as URLError where e.code == .appTransportSecurityRequiresSecureConnection {
@@ -247,18 +270,18 @@ final class Sync: ObservableObject {
     return Remote(text: String(decoding: data, as: UTF8.self), etag: h.value(forHTTPHeaderField: "ETag"))
   }
   /// MKCOL AccountAtlas/; 405 = it already exists
-  private func davMkdir(_ base: String, user: String, pass: String) async throws {
-    let (_, h) = try await dav(base + Sync.DAV_DIR, method: "MKCOL", user: user, pass: pass)
+  private func davMkdir(_ base: String, user: String, pass: String, expected: UInt64? = nil) async throws {
+    let (_, h) = try await dav(base + Sync.DAV_DIR, method: "MKCOL", user: user, pass: pass, expected: expected)
     if !(200..<300).contains(h.statusCode) && h.statusCode != 405 { throw Sync.davFail(h.statusCode, base) }
   }
   /// false = 412, someone else wrote in between (read, merge and try again)
-  private func davWrite(_ base: String, user: String, pass: String, content: String, etag: String?, mkdir: Bool = true, file: String = "atlas.enc.json") async throws -> Bool {   // default = Sync.FILE
-    let (_, h) = try await dav(base + Sync.DAV_DIR + file, method: "PUT", body: Data(content.utf8), user: user, pass: pass, ifMatch: etag)
+  private func davWrite(_ base: String, user: String, pass: String, content: String, etag: String?, creating: Bool, mkdir: Bool = true, file: String = "atlas.enc.json", expected: UInt64? = nil) async throws -> Bool {
+    let (_, h) = try await dav(base + Sync.DAV_DIR + file, method: "PUT", body: Data(content.utf8), user: user, pass: pass, ifMatch: etag, creating: creating, expected: expected)
     if h.statusCode == 412 { return false }
     // folder missing (deleted on the server, or first write): create it once and retry
     if (h.statusCode == 404 || h.statusCode == 409) && mkdir {
-      try await davMkdir(base, user: user, pass: pass)
-      return try await davWrite(base, user: user, pass: pass, content: content, etag: etag, mkdir: false, file: file)
+      try await davMkdir(base, user: user, pass: pass, expected: expected)
+      return try await davWrite(base, user: user, pass: pass, content: content, etag: etag, creating: creating, mkdir: false, file: file, expected: expected)
     }
     if !(200..<300).contains(h.statusCode) { throw Sync.davFail(h.statusCode, base) }
     return true
@@ -268,8 +291,9 @@ final class Sync: ObservableObject {
     if c.provider == "webdav" { return try await davRead(c.url ?? "", user: c.user ?? "", pass: c.token) }
     return Remote(text: try await readGist(c.gistId ?? "", token: c.token, prov: c.provider ?? "github"))
   }
-  private func writeRemote(_ c: SyncConf, content: String, etag: String?) async throws -> Bool {
-    if c.provider == "webdav" { return try await davWrite(c.url ?? "", user: c.user ?? "", pass: c.token, content: content, etag: etag) }
+  private func writeRemote(_ c: SyncConf, content: String, remote: Remote, expected: UInt64) async throws -> Bool {
+    try checkGeneration(expected)
+    if c.provider == "webdav" { return try await davWrite(c.url ?? "", user: c.user ?? "", pass: c.token, content: content, etag: remote.etag, creating: remote.text == nil, expected: expected) }
     _ = try await api("/gists/" + (c.gistId ?? ""), method: "PATCH", body: ["description": Sync.DESC, "files": [Sync.FILE: ["content": content]]], token: c.token, prov: c.provider ?? "github")
     return true
   }
@@ -330,35 +354,45 @@ final class Sync: ObservableObject {
     guard let c = conf, let k = key, let store else { return }
     if c.provider == "webdav" { guard c.url != nil, c.user != nil else { return } } else if c.gistId == nil { return }
     if busy { again = true; return }
+    let expected = generation
     busy = true; state = "syncing"
+    defer {
+      busy = false
+      if again { again = false; schedule() }
+    }
     do {
-      // read-merge-write; on WebDAV a 412 (another device wrote in between) reads again, the 3rd try writes without If-Match
-      var tries = 0
+      var conflicts = 0
       while true {
         let r = try await readRemote(c)
+        try checkGeneration(expected)
         let text = r.text
         let remote = try text.map { try Sync.open($0, key: k) } ?? AtlasData()
-        // during the 操作演示 the screen shows sandbox data: sync only ever sees (and updates) the real data
         let local = store.realData
         let merged = Sync.merge(local, remote)
         if Sync.sig(merged) != Sync.sig(local) { store.adopt(merged) }
         if text == nil || Sync.sig(merged) != Sync.sig(remote) {
           let content = try seal(merged, key: k, salt: c.salt)
-          let ok = try await writeRemote(c, content: content, etag: tries < 2 ? r.etag : nil)
-          if !ok { tries += 1; continue }
+          let written = try await writeRemote(c, content: content, remote: r, expected: expected)
+          if !written {
+            conflicts += 1
+            guard conflicts < 3 else { throw SyncError.msg("云端文件正在被其他设备更新，请稍后重试") }
+            continue
+          }
         }
         break
       }
-      state = "idle"; err = ""; at = nowMS(); conf?.at = at
+      try checkGeneration(expected)
+      at = nowMS(); conf?.at = at
       if let conf { SyncStorage.save(conf) }
-      // 卡片背景: own pictures ride along on WebDAV only (a gist can't hold them); never an error of the sync
-      if c.provider == "webdav" { await syncPics(c, key: k) }
-      await syncPw(c, key: k)
+      if c.provider == "webdav" { await syncPics(c, key: k, expected: expected) }
+      try checkGeneration(expected)
+      await syncPw(c, key: k, expected: expected)
+      try checkGeneration(expected)
+      state = "idle"; err = ""
     } catch {
+      guard generation == expected else { return }
       state = "error"; err = (error as? SyncError)?.errorDescription ?? (error is CryptoKitError ? "同步密码不对" : "同步失败")
     }
-    busy = false
-    if again { again = false; await run() }
   }
 
   /// returns true when existing data was found in the cloud
@@ -411,7 +445,8 @@ final class Sync: ObservableObject {
       // first device on this server: create AccountAtlas/ and put the file there now, so a bad address shows up here
       if existing == nil {
         try await davMkdir(base, user: u, pass: token)
-        _ = try await davWrite(base, user: u, pass: token, content: try seal(store.realData, key: k, salt: salt), etag: nil)
+        let created = try await davWrite(base, user: u, pass: token, content: try seal(store.realData, key: k, salt: salt), etag: nil, creating: true)
+        guard created else { throw SyncError.msg("另一台设备已创建同步文件，请重新连接") }
       }
     } else if gid == nil {
       let content = try seal(store.realData, key: k, salt: salt)
@@ -421,6 +456,7 @@ final class Sync: ObservableObject {
     let keyData = k.withUnsafeBytes { Data($0) }
     let connection = SyncConf(provider: prov, token: token, salt: salt, key: keyData.base64EncodedString(), gistId: gid, at: 0, url: isDav ? base : nil, user: isDav ? u : nil)
     guard SyncStorage.save(connection) else { throw SyncError.msg("无法把同步凭据保存到系统钥匙串，请解锁设备后重试") }
+    generation &+= 1; passwordSyncWarning = ""; pwLooked = nil; pwHinted = false
     conf = connection; key = k; state = "idle"
     UserDefaults.standard.removeObject(forKey: Sync.PICS_UP)   // a new sync config: every picture is uploaded to it again
     if let c = conf { SavedConns.remember(Sync.saved(c, pass: pass.isEmpty ? nil : pass)) }
@@ -445,7 +481,11 @@ final class Sync: ObservableObject {
   func disable() {
     guard SyncStorage.remove() else { store?.show("暂时无法删除同步凭据，请解锁设备后重试"); return }
     if let c = conf { SavedConns.remember(Sync.saved(c, pass: nil)) }
-    conf = nil; key = nil; state = "off"; err = ""
+    generation &+= 1; timer?.cancel(); again = false
+    authenticatedHTTP.invalidateAndCancel(); rawHTTP.invalidateAndCancel()
+    authenticatedHTTP = SyncRedirectPolicy.session(authenticated: true)
+    rawHTTP = SyncRedirectPolicy.session(authenticated: false)
+    conf = nil; key = nil; state = "off"; err = ""; passwordSyncWarning = ""
     UserDefaults.standard.removeObject(forKey: Sync.PICS_UP)
   }
 
@@ -472,32 +512,43 @@ final class Sync: ObservableObject {
     let box = try AES.GCM.SealedBox(nonce: AES.GCM.Nonce(data: iv), ciphertext: ct.prefix(ct.count - 16), tag: ct.suffix(16))
     return try AES.GCM.open(box, using: k)
   }
-  private static func saltOf(_ text: String) -> String? {
-    ((try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any])?["salt"] as? String
+  private static func passwordBook(_ text: String?, salt: String, key: SymmetricKey) throws -> [String: PwItem] {
+    guard let text else { return [:] }
+    guard let envelope = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], envelope["v"] as? Int == 1 else {
+      throw SyncError.msg("无法读取云端密码库的格式，原文件已保留")
+    }
+    guard envelope["salt"] as? String == salt else { throw SyncError.msg("云端密码库的加密信息与当前连接不一致，原文件已保留") }
+    return try PwMerge.decode(openText(text, key: key))
   }
-  /// after the data file: merge this device's password book with the cloud's. Never turns the status into an error.
-  private func syncPw(_ c: SyncConf, key k: SymmetricKey) async {
+  /// A separate failure here does not stop the account data from syncing.
+  private func syncPw(_ c: SyncConf, key k: SymmetricKey, expected: UInt64) async {
     do {
-      var tries = 0
+      var conflicts = 0
       while true {
-        let r = try await readPw(c)
-        let text = r.text
-        // a file sealed under another 同步密码 (salt) can't be opened by anyone syncing now: it is replaced
-        let stale = text == nil || Sync.saltOf(text!) != c.salt
-        let remote: [String: PwItem] = try stale ? [:] : PwMerge.decode(Sync.openText(text!, key: k))
+        let r = try await readPw(c, expected: expected)
+        try checkGeneration(expected)
+        let remote = try Sync.passwordBook(r.text, salt: c.salt, key: k)
         let local = PwSync.book()
         let merged = PwMerge.merge(local, remote)
         if merged != local { PwSync.adoptMerged(merged) }
         let up = PwMerge.uploadable(merged)
-        if (stale && !up.isEmpty) || (!stale && up != PwMerge.uploadable(remote)) {
+        if up != PwMerge.uploadable(remote) {
           let content = try Sync.sealText(PwMerge.encode(up), key: k, salt: c.salt)
-          let ok = try await writePw(c, content: content, etag: tries < 2 ? r.etag : nil)
-          if !ok { tries += 1; continue }
+          let written = try await writePw(c, content: content, remote: r, expected: expected)
+          if !written {
+            conflicts += 1
+            guard conflicts < 3 else { throw SyncError.msg("其他设备正在更新云端密码库，请稍后重试") }
+            continue
+          }
         }
         break
       }
+      try checkGeneration(expected)
+      passwordSyncWarning = ""
     } catch {
-      // offline / server refused / unreadable file: the data sync is fine, passwords are tried again next run
+      guard generation == expected else { return }
+      passwordSyncWarning = (error as? SyncError)?.errorDescription ?? "网站密码暂未同步，原有密码已保留"
+      return
     }
     // an older build's passwords are not in the book yet: they need one Face ID to be added
     if !pwHinted, let store {
@@ -511,13 +562,14 @@ final class Sync: ObservableObject {
     let d = store.realData
     return (d.accounts.map(\.id) + d.identities.map { PwKeychain.identityKey($0.id) }).filter { PwKeychain.has($0) }
   }
-  private func readPw(_ c: SyncConf) async throws -> Remote {
+  private func readPw(_ c: SyncConf, expected: UInt64) async throws -> Remote {
     if c.provider == "webdav" { return try await davRead(c.url ?? "", user: c.user ?? "", pass: c.token, file: PwSync.FILE) }
     let prov = c.provider ?? "github"
     var id = PwSync.gist(for: c.gistId)
     if id == nil && pwLooked != c.gistId {
       // once per run of the app: is there a pw gist from another device?
       let list = (try await api("/gists?per_page=100", token: c.token, prov: prov) as? [[String: Any]]) ?? []
+      try checkGeneration(expected)
       if let g = list.first(where: { (($0["files"] as? [String: Any])?[PwSync.FILE]) != nil }) {
         id = (g["id"] as? String) ?? (g["id"] as? Int).map { String($0) }
       }
@@ -526,16 +578,21 @@ final class Sync: ObservableObject {
     }
     guard let id else { return Remote(text: nil) }
     do { return Remote(text: try await readGist(id, token: c.token, prov: prov, file: PwSync.FILE)) }
-    catch { PwSync.setGist(nil, for: c.gistId); pwLooked = nil; throw error }
+    catch {
+      try checkGeneration(expected)
+      PwSync.setGist(nil, for: c.gistId); pwLooked = nil; throw error
+    }
   }
-  private func writePw(_ c: SyncConf, content: String, etag: String?) async throws -> Bool {
-    if c.provider == "webdav" { return try await davWrite(c.url ?? "", user: c.user ?? "", pass: c.token, content: content, etag: etag, file: PwSync.FILE) }
+  private func writePw(_ c: SyncConf, content: String, remote: Remote, expected: UInt64) async throws -> Bool {
+    try checkGeneration(expected)
+    if c.provider == "webdav" { return try await davWrite(c.url ?? "", user: c.user ?? "", pass: c.token, content: content, etag: remote.etag, creating: remote.text == nil, file: PwSync.FILE, expected: expected) }
     let prov = c.provider ?? "github"
     if let id = PwSync.gist(for: c.gistId) {
       _ = try await api("/gists/" + id, method: "PATCH", body: ["description": PwSync.DESC, "files": [PwSync.FILE: ["content": content]]], token: c.token, prov: prov)
       return true
     }
     let made = try await api("/gists", method: "POST", body: ["description": PwSync.DESC, "public": false, "files": [PwSync.FILE: ["content": content]]], token: c.token, prov: prov) as? [String: Any]
+    try checkGeneration(expected)
     if let id = (made?["id"] as? String) ?? (made?["id"] as? Int).map({ String($0) }) { PwSync.setGist(id, for: c.gistId) }
     return true
   }
@@ -553,7 +610,7 @@ final class Sync: ObservableObject {
   private func savePicsUploaded(_ ids: Set<String>, _ c: SyncConf) {
     UserDefaults.standard.set(["for": picsUpKey(c), "ids": Array(ids)] as [String: Any], forKey: Sync.PICS_UP)
   }
-  private func syncPics(_ c: SyncConf, key k: SymmetricKey) async {
+  private func syncPics(_ c: SyncConf, key k: SymmetricKey, expected: UInt64) async {
     guard let store else { return }
     let base = c.url ?? "", user = c.user ?? "", pass = c.token
     let dir = base + Sync.DAV_DIR + "pics/"
@@ -561,23 +618,25 @@ final class Sync: ObservableObject {
     var up = picsUploaded(c)
     var madeDir = false
     for id in wanted.sorted() {
+      guard generation == expected else { return }
       // any failure (network, server, a bad file) skips this picture only; the next sync tries again
       do {
         if CardPics.exists(id) {
           if up.contains(id) { continue }
           let plain = try Data(contentsOf: CardPics.file(id))
           guard let body = try AES.GCM.seal(plain, using: k).combined else { continue }   // 12-byte nonce || ct || tag
-          var h = try await dav(dir + id + ".bin", method: "PUT", body: body, user: user, pass: pass, type: "application/octet-stream").1
-          // pics/ missing: create it once (AccountAtlas/ too, in case it went) and retry
+          var h = try await dav(dir + id + ".bin", method: "PUT", body: body, user: user, pass: pass, type: "application/octet-stream", expected: expected).1
           if (h.statusCode == 404 || h.statusCode == 409) && !madeDir {
             madeDir = true
-            _ = try? await dav(base + Sync.DAV_DIR, method: "MKCOL", user: user, pass: pass)
-            _ = try await dav(dir, method: "MKCOL", user: user, pass: pass)
-            h = try await dav(dir + id + ".bin", method: "PUT", body: body, user: user, pass: pass, type: "application/octet-stream").1
+            _ = try? await dav(base + Sync.DAV_DIR, method: "MKCOL", user: user, pass: pass, expected: expected)
+            _ = try await dav(dir, method: "MKCOL", user: user, pass: pass, expected: expected)
+            h = try await dav(dir + id + ".bin", method: "PUT", body: body, user: user, pass: pass, type: "application/octet-stream", expected: expected).1
           }
+          try checkGeneration(expected)
           if (200..<300).contains(h.statusCode) { up.insert(id); savePicsUploaded(up, c) }
         } else {
-          let (data, h) = try await dav(dir + id + ".bin", user: user, pass: pass)
+          let (data, h) = try await dav(dir + id + ".bin", user: user, pass: pass, expected: expected)
+          try checkGeneration(expected)
           // 404 (409 on 坚果云 while pics/ doesn't exist): the other device hasn't uploaded it yet
           guard (200..<300).contains(h.statusCode), data.count > 28 else { continue }
           let plain = try AES.GCM.open(try AES.GCM.SealedBox(combined: data), using: k)

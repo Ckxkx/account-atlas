@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -21,6 +22,7 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import okhttp3.Credentials
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -55,15 +57,19 @@ object Sync {
   private const val SEALED_CONF = "atlas.sync.sealed"
   var state by mutableStateOf("off")     // off | idle | syncing | error
   var err by mutableStateOf("")
+  var passwordSyncWarning by mutableStateOf(""); private set
   var at by mutableDoubleStateOf(0.0)
   private var conf: SyncConf? = null
   private var key: ByteArray? = null
   private var busy = false
   private var again = false
+  @Volatile private var generation = 0L
   private var timer: Job? = null
-  private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+  private val http = OkHttpClient.Builder().connectTimeout(20, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS)
+    .followRedirects(false).followSslRedirects(false).build()
 
   val on get() = conf != null
+  val usesLocalHTTP get() = conf?.provider == "webdav" && conf?.url?.startsWith("http://", ignoreCase = true) == true
   val provider get() = conf?.provider ?: "github"
   /** where the file lives, for the status line: 「存放在 …」 */
   val place get() = when (provider) {
@@ -90,7 +96,7 @@ object Sync {
   }
 
   // MARK: api (blocking, call on IO)
-  private fun api(path: String, method: String = "GET", body: JsonObject? = null, token: String, prov: String): JsonElement {
+  private fun api(path: String, method: String = "GET", body: JsonObject? = null, token: String, prov: String, expected: Long? = null): JsonElement {
     val gitee = prov == "gitee"
     var url = (if (gitee) "https://gitee.com/api/v5" else "https://api.github.com") + path
     if (gitee && method == "GET") url += (if ("?" in url) "&" else "?") + "access_token=" + URLEncoder.encode(token, "UTF-8")
@@ -106,7 +112,9 @@ object Sync {
       if (body != null) rb.method(method, body.toString().toRequestBody(json))
     }
     val name = if (gitee) "Gitee" else "GitHub"
-    val resp = try { http.newCall(rb.build()).execute() } catch (e: Exception) {
+    val resp = try { SyncTransport.execute(http, rb.build(), authenticated = true) { checkGeneration(expected) } }
+    catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) {
       throw SyncError("连不上 $name" + if (gitee) "" else "，国内网络建议改用 Gitee")
     }
     resp.use {
@@ -119,14 +127,20 @@ object Sync {
     }
   }
   private fun idOf(e: JsonElement?): String? = (e as? JsonPrimitive)?.contentOrNull
-  private fun readGist(id: String, token: String, prov: String, file: String = FILE): String? {
-    val g = api("/gists/$id", token = token, prov = prov) as? JsonObject ?: return null
-    val f = (g["files"] as? JsonObject)?.get(file) as? JsonObject ?: return null
+  private fun readGist(id: String, token: String, prov: String, file: String = FILE, expected: Long? = null): String? {
+    val g = api("/gists/$id", token = token, prov = prov, expected = expected) as? JsonObject ?: throw SyncError("无法读取 Gist 文件列表")
+    val files = g["files"] as? JsonObject ?: throw SyncError("无法读取 Gist 文件列表")
+    if ((g["public"] as? JsonPrimitive)?.booleanOrNull != false) throw SyncError("无法确认同步 Gist 为私密，已暂停同步")
+    val f = files[file] as? JsonObject ?: return null
     val content = (f["content"] as? JsonPrimitive)?.contentOrNull
     val truncated = (f["truncated"] as? JsonPrimitive)?.booleanOrNull == true
     if (content != null && !truncated) return content
-    val raw = (f["raw_url"] as? JsonPrimitive)?.contentOrNull ?: return null
-    return http.newCall(Request.Builder().url(raw).build()).execute().use { it.body?.string() }
+    val raw = (f["raw_url"] as? JsonPrimitive)?.contentOrNull?.toHttpUrlOrNull()
+    if (raw == null || !raw.isHttps || raw.encodedUsername.isNotEmpty() || raw.encodedPassword.isNotEmpty()) throw SyncError("Gist 文件下载地址无效")
+    return SyncTransport.execute(http, Request.Builder().url(raw).build(), authenticated = false) { checkGeneration(expected) }.use {
+      if (!it.isSuccessful) throw SyncError("无法下载 Gist 同步文件")
+      it.body?.string() ?: throw SyncError("无法下载 Gist 同步文件")
+    }
   }
 
   // MARK: WebDAV (blocking, call on IO)
@@ -148,11 +162,6 @@ object Sync {
     DavPreset("custom", "自定义", "", false, ""),
   )
   private val DAV_PLACEHOLDERS = listOf("NAS地址", "你的域名", "用户名", "节点名", "地址")
-  /** http:// only where iOS allows it too (NSAllowsLocalNetworking): IP addresses, .local names, single-label names */
-  fun davLocalHost(host: String): Boolean {
-    val h = host.trim('[', ']').lowercase()
-    return h.contains(':') || Regex("""\d{1,3}(\.\d{1,3}){3}""").matches(h) || h.endsWith(".local") || !h.contains('.')
-  }
   private class Remote(val text: String?, val etag: String? = null)
 
   fun davHost(url: String?): String = url?.toHttpUrlOrNull()?.host ?: "WebDAV"
@@ -160,16 +169,36 @@ object Sync {
   fun davBase(raw: String): String {
     var s = raw.trim()
     if (s.isEmpty()) throw SyncError("请填写 WebDAV 服务器地址")
-    if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) s = "https://$s"
+    if (!s.startsWith("http://", true) && !s.startsWith("https://", true)) {
+      if ("://" in s) throw SyncError("服务器地址须使用 https:// 或局域网 http://")
+      s = "https://$s"
+    }
     if (!s.endsWith("/")) s += "/"
     DAV_PLACEHOLDERS.firstOrNull { it in s }?.let { throw SyncError("把服务器地址里的「$it」换成你自己的") }
-    val u = s.toHttpUrlOrNull() ?: throw SyncError("服务器地址格式不对")
-    if (u.scheme == "http" && !davLocalHost(u.host)) throw SyncError("外网服务器请用 https://（http 只能用于局域网地址，如 192.168.x.x 或 nas.local）")
+    validateDavUrl(s.toHttpUrlOrNull() ?: throw SyncError("服务器地址格式不对"))
     return s
   }
-  private fun davCall(rb: Request.Builder, user: String, pass: String): okhttp3.Response {
-    rb.header("Authorization", Credentials.basic(user, pass, Charsets.UTF_8)).header("Cache-Control", "no-cache")
-    return try { http.newCall(rb.build()).execute() } catch (e: Exception) { throw SyncError("连不上 WebDAV 服务器，检查服务器地址和网络") }
+  private fun validateDavUrl(url: HttpUrl) {
+    if (url.encodedUsername.isNotEmpty() || url.encodedPassword.isNotEmpty() || url.encodedQuery != null || url.fragment != null) {
+      throw SyncError("服务器地址请填目录 URL，账号和密码请单独填写")
+    }
+    if (!url.isHttps && !SyncTransport.permitsDavHTTP(url.host)) throw SyncError("外网 WebDAV 必须使用 HTTPS")
+  }
+  private fun checkGeneration(expected: Long?) {
+    if (expected != null && generation != expected) throw CancellationException()
+  }
+  private fun davCall(rb: Request.Builder, user: String, pass: String, expected: Long? = null): okhttp3.Response {
+    val request = rb.header("Authorization", Credentials.basic(user, pass, Charsets.UTF_8)).header("Cache-Control", "no-cache").build()
+    validateDavUrl(request.url)
+    checkGeneration(expected)
+    val response = try { SyncTransport.execute(http, request, authenticated = true) { checkGeneration(expected) } }
+      catch (cancelled: CancellationException) { throw cancelled }
+      catch (_: Exception) { throw SyncError("连不上 WebDAV 服务器，检查服务器地址和网络") }
+    if (response.code in 300..399) {
+      response.close()
+      throw SyncError("WebDAV 请求被重定向，请填写服务器的最终地址")
+    }
+    return response
   }
   private fun davFail(code: Int, base: String): Nothing = throw SyncError(when (code) {
     401 -> if ("jianguoyun" in davHost(base)) "账号或应用密码不对（坚果云要用第三方应用密码，不是登录密码）"
@@ -180,8 +209,8 @@ object Sync {
     else -> "WebDAV 返回 $code"
   })
   /** null text = no file yet */
-  private fun davRead(base: String, user: String, pass: String, file: String = FILE): Remote {
-    davCall(Request.Builder().url(base + DAV_DIR + file), user, pass).use {
+  private fun davRead(base: String, user: String, pass: String, file: String = FILE, expected: Long? = null): Remote {
+    davCall(Request.Builder().url(base + DAV_DIR + file), user, pass, expected).use {
       // 坚果云 answers 409 (not 404) when the AccountAtlas folder itself doesn't exist yet
       if (it.code == 404 || it.code == 409) return Remote(null)
       if (it.code !in 200..299) davFail(it.code, base)
@@ -189,20 +218,23 @@ object Sync {
     }
   }
   /** MKCOL AccountAtlas/; 405 = it already exists */
-  private fun davMkdir(base: String, user: String, pass: String) {
-    davCall(Request.Builder().url(base + DAV_DIR).method("MKCOL", null), user, pass).use {
+  private fun davMkdir(base: String, user: String, pass: String, expected: Long? = null) {
+    davCall(Request.Builder().url(base + DAV_DIR).method("MKCOL", null), user, pass, expected).use {
       if (it.code !in 200..299 && it.code != 405) davFail(it.code, base)
     }
   }
   /** false = 412, someone else wrote in between (read, merge and try again) */
-  private fun davWrite(base: String, user: String, pass: String, content: String, etag: String?, mkdir: Boolean = true, file: String = FILE): Boolean {
+  private fun davWrite(base: String, user: String, pass: String, content: String, etag: String?, creating: Boolean,
+                       mkdir: Boolean = true, file: String = FILE, expected: Long? = null): Boolean {
     val rb = Request.Builder().url(base + DAV_DIR + file).put(content.toRequestBody("application/json; charset=utf-8".toMediaType()))
-    // weak ETags (W/"…") never match If-Match, so only strong ones are sent back
     if (etag != null && !etag.startsWith("W/")) rb.header("If-Match", etag)
-    davCall(rb, user, pass).use {
+    if (creating) rb.header("If-None-Match", "*")
+    davCall(rb, user, pass, expected).use {
       if (it.code == 412) return false
-      // folder missing (deleted on the server, or first write): create it once and retry
-      if ((it.code == 404 || it.code == 409) && mkdir) { davMkdir(base, user, pass); return davWrite(base, user, pass, content, etag, false, file) }
+      if ((it.code == 404 || it.code == 409) && mkdir) {
+        davMkdir(base, user, pass, expected)
+        return davWrite(base, user, pass, content, etag, creating, mkdir = false, file = file, expected = expected)
+      }
       if (it.code !in 200..299) davFail(it.code, base)
       return true
     }
@@ -215,19 +247,19 @@ object Sync {
   private const val PICS_FOR = "atlas.sync.picsFor"
   private const val PICS_UP = "atlas.sync.picsUp"
   /** pics/ missing (first picture on this server): MKCOL it once and retry */
-  private fun davPutPic(base: String, user: String, pass: String, id: String, blob: ByteArray, mkdir: Boolean = true) {
+  private fun davPutPic(base: String, user: String, pass: String, id: String, blob: ByteArray, expected: Long, mkdir: Boolean = true) {
     val rb = Request.Builder().url("$base$DAV_PICS$id.bin").put(blob.toRequestBody("application/octet-stream".toMediaType()))
-    davCall(rb, user, pass).use {
+    davCall(rb, user, pass, expected).use {
       if ((it.code == 404 || it.code == 409) && mkdir) {
-        davCall(Request.Builder().url(base + DAV_PICS).method("MKCOL", null), user, pass).use { m -> if (m.code !in 200..299 && m.code != 405) davFail(m.code, base) }
-        return davPutPic(base, user, pass, id, blob, false)
+        davCall(Request.Builder().url(base + DAV_PICS).method("MKCOL", null), user, pass, expected).use { m -> if (m.code !in 200..299 && m.code != 405) davFail(m.code, base) }
+        return davPutPic(base, user, pass, id, blob, expected, false)
       }
       if (it.code !in 200..299) davFail(it.code, base)
     }
   }
   /** null = not on the server (the other device hasn't uploaded it yet; 坚果云 says 409 while pics/ doesn't exist) */
-  private fun davGetPic(base: String, user: String, pass: String, id: String): ByteArray? {
-    davCall(Request.Builder().url("$base$DAV_PICS$id.bin"), user, pass).use {
+  private fun davGetPic(base: String, user: String, pass: String, id: String, expected: Long): ByteArray? {
+    davCall(Request.Builder().url("$base$DAV_PICS$id.bin"), user, pass, expected).use {
       if (it.code == 404 || it.code == 409) return null
       if (it.code !in 200..299) davFail(it.code, base)
       return it.body?.bytes()
@@ -242,7 +274,7 @@ object Sync {
   private fun clearUploadedPics() { Store.prefs().edit().remove(PICS_FOR).remove(PICS_UP).apply() }
   /** After the data file is merged and written: upload own pictures the server doesn't have from us yet, download the
    *  ones a card points at that aren't here. Never turns the status into an error: whatever fails is tried next run. */
-  private suspend fun syncPics(c: SyncConf, k: ByteArray, d: AtlasData) {
+  private suspend fun syncPics(c: SyncConf, k: ByteArray, d: AtlasData, expected: Long) {
     if (c.provider != "webdav") return
     val ids = picIds(d)
     if (ids.isEmpty()) return
@@ -256,28 +288,32 @@ object Sync {
           if (id in up) continue
           val sent = withContext(Dispatchers.IO) {
             val b = CardPics.bytes(id) ?: return@withContext false
-            davPutPic(base, user, c.token, id, AtlasCrypto.sealBytes(b, k)); true
+            davPutPic(base, user, c.token, id, AtlasCrypto.sealBytes(b, k), expected); true
           }
+          checkGeneration(expected)
           if (sent) { up += id; changed = true }
         } else {
-          val blob = withContext(Dispatchers.IO) { davGetPic(base, user, c.token, id) } ?: continue
+          val blob = withContext(Dispatchers.IO) { davGetPic(base, user, c.token, id, expected) } ?: continue
           val jpeg = withContext(Dispatchers.Default) { runCatching { AtlasCrypto.openBytes(blob, k) }.getOrNull() } ?: continue
+          checkGeneration(expected)
           // content-addressed: only bytes that are this id are kept; storing it redraws the cards that wear it
           if (picId(jpeg) == id) CardPics.store(jpeg)
         }
       }
-    } catch (_: Exception) {
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (_: Exception) {
       // offline / server refused: stop here, the rest waits for the next run
     }
+    checkGeneration(expected)
     if (changed) Store.prefs().edit().putString(PICS_FOR, picsSig(c)).putStringSet(PICS_UP, HashSet(up)).apply()
   }
 
-  private fun readRemote(c: SyncConf): Remote =
-    if (c.provider == "webdav") davRead(c.url ?: "", c.user ?: "", c.token)
-    else Remote(readGist(c.gistId ?: "", c.token, c.provider ?: "github"))
-  private fun writeRemote(c: SyncConf, content: String, etag: String?): Boolean {
-    if (c.provider == "webdav") return davWrite(c.url ?: "", c.user ?: "", c.token, content, etag)
-    api("/gists/${c.gistId}", "PATCH", filesBody(content), c.token, c.provider ?: "github")
+  private fun readRemote(c: SyncConf, expected: Long): Remote =
+    if (c.provider == "webdav") davRead(c.url ?: "", c.user ?: "", c.token, expected = expected)
+    else Remote(readGist(c.gistId ?: "", c.token, c.provider ?: "github", expected = expected))
+  private fun writeRemote(c: SyncConf, content: String, remote: Remote, expected: Long): Boolean {
+    if (c.provider == "webdav") return davWrite(c.url ?: "", c.user ?: "", c.token, content, remote.etag, remote.text == null, expected = expected)
+    api("/gists/${c.gistId}", "PATCH", filesBody(content), c.token, c.provider ?: "github", expected = expected)
     return true
   }
 
@@ -285,7 +321,7 @@ object Sync {
   fun schedule() {
     if (conf == null) return
     timer?.cancel()
-    timer = Store.scope.launch { delay(1200); run() }
+    timer = Store.scope.launch { delay(1200); timer = null; runNow() }
   }
 
   fun runNow() { Store.scope.launch { run() } }
@@ -294,37 +330,48 @@ object Sync {
     val c = conf ?: return; val k = key ?: return
     if (c.provider == "webdav") { if (c.url == null || c.user == null) return } else if (c.gistId == null) return
     if (busy) { again = true; return }
+    val expected = generation
     busy = true; state = "syncing"
     try {
-      // read-merge-write; on WebDAV a 412 (another device wrote in between) reads again, the 3rd try writes without If-Match
-      var tries = 0
+      var conflicts = 0
       var synced: AtlasData
       while (true) {
-        val r = withContext(Dispatchers.IO) { readRemote(c) }
+        val r = withContext(Dispatchers.IO) { readRemote(c, expected) }
         val text = r.text
         val remote = withContext(Dispatchers.Default) { text?.let { AtlasCrypto.openData(it, k) } ?: AtlasData() }
-        // during the 操作演示 the screen shows sandbox data: sync only ever sees (and updates) the real data
+        checkGeneration(expected)
         val local = Store.realData()
         val merged = Merge.merge(local, remote)
         synced = merged
         if (Merge.sig(merged) != Merge.sig(local)) Store.adopt(merged)
         if (text == null || Merge.sig(merged) != Merge.sig(remote)) {
           val content = AtlasCrypto.sealData(merged, k, c.salt)
-          val etag = if (tries < 2) r.etag else null
-          if (!withContext(Dispatchers.IO) { writeRemote(c, content, etag) }) { tries++; continue }
+          if (!withContext(Dispatchers.IO) { writeRemote(c, content, r, expected) }) {
+            conflicts++
+            if (conflicts >= 3) throw SyncError("云端文件正在被其他设备更新，请稍后重试")
+            continue
+          }
         }
         break
       }
-      state = "idle"; err = ""; at = nowMS(); conf = conf?.copy(at = at)
+      checkGeneration(expected)
+      at = nowMS(); conf = conf?.copy(at = at)
       conf?.let { persistConf(it) }
-      syncPics(c, k, synced)
-      syncPw(c, k)
+      syncPics(c, k, synced, expected)
+      syncPw(c, k, expected)
+      checkGeneration(expected)
+      state = "idle"; err = ""
+    } catch (cancelled: CancellationException) {
+      if (generation == expected) throw cancelled
     } catch (e: Exception) {
-      state = "error"
-      err = when (e) { is SyncError -> e.message ?: "同步失败"; is AEADBadTagException -> "同步密码不对"; is AtlasCrypto.BadFormat -> e.message!!; else -> "同步失败" }
+      if (generation == expected) {
+        state = "error"
+        err = when (e) { is SyncError -> e.message ?: "同步失败"; is AEADBadTagException -> "同步密码不对"; is AtlasCrypto.BadFormat -> e.message!!; else -> "同步失败" }
+      }
+    } finally {
+      busy = false
+      if (again) { again = false; schedule() }
     }
-    busy = false
-    if (again) { again = false; run() }
   }
 
   private fun filesBody(content: String, public: Boolean? = null, file: String = FILE, desc: String = DESC) = buildJsonObject {
@@ -336,30 +383,43 @@ object Sync {
   // MARK: 密码同步 (PwSync.kt): the passwords' own encrypted file, never inside atlas.enc.json
   private var pwLooked: String? = null
   private var pwHinted = false
-  /** after the data file: merge this device's password book with the cloud's. Never turns the status into an error. */
-  private suspend fun syncPw(c: SyncConf, k: ByteArray) {
+  internal fun passwordBook(text: String?, salt: String, key: ByteArray): Map<String, PwItem> {
+    if (text == null) return emptyMap()
+    val envelope = runCatching { JSON.parseToJsonElement(text) as? JsonObject }.getOrNull()
+    if (envelope?.get("v") != JsonPrimitive(1)) throw SyncError("无法读取云端密码库的格式，原文件已保留")
+    if (envelope?.get("salt") != JsonPrimitive(salt)) throw SyncError("云端密码库的加密信息与当前连接不一致，原文件已保留")
+    return PwMerge.decode(String(AtlasCrypto.open(text, key), Charsets.UTF_8))
+  }
+
+  /** Password sync failures are shown independently of account data sync. */
+  private suspend fun syncPw(c: SyncConf, k: ByteArray, expected: Long) {
     try {
-      var tries = 0
+      var conflicts = 0
       while (true) {
-        val r = withContext(Dispatchers.IO) { readPw(c) }
-        val text = r.text
-        // a file sealed under another 同步密码 (salt) can't be opened by anyone syncing now: it is replaced
-        val remote = if (text == null || AtlasCrypto.saltOf(text) != c.salt) emptyMap()
-          else withContext(Dispatchers.Default) { PwMerge.decode(String(AtlasCrypto.open(text, k), Charsets.UTF_8)) }
+        val r = withContext(Dispatchers.IO) { readPw(c, expected) }
+        val remote = withContext(Dispatchers.Default) { passwordBook(r.text, c.salt, k) }
+        checkGeneration(expected)
         val local = PwSync.book()
         val merged = PwMerge.merge(local, remote)
         if (merged != local) PwVault.applySynced(PwSync.adoptMerged(merged))
         val up = PwMerge.uploadable(merged)
-        val stale = text == null || AtlasCrypto.saltOf(text) != c.salt
-        if ((stale && up.isNotEmpty()) || (!stale && up != PwMerge.uploadable(remote))) {
+        if (up != PwMerge.uploadable(remote)) {
           val content = AtlasCrypto.seal(PwMerge.encode(up).toByteArray(Charsets.UTF_8), k, c.salt)
-          val etag = if (tries < 2) r.etag else null
-          if (!withContext(Dispatchers.IO) { writePw(c, content, etag) }) { tries++; continue }
+          if (!withContext(Dispatchers.IO) { writePw(c, content, r, expected) }) {
+            conflicts++
+            if (conflicts >= 3) throw SyncError("其他设备正在更新云端密码库，请稍后重试")
+            continue
+          }
         }
         break
       }
-    } catch (_: Exception) {
-      // offline / server refused / unreadable file: the data sync is fine, passwords are tried again next run
+      checkGeneration(expected)
+      passwordSyncWarning = ""
+    } catch (cancelled: CancellationException) { throw cancelled }
+    catch (error: Exception) {
+      checkGeneration(expected)
+      passwordSyncWarning = (error as? SyncError)?.message ?: "网站密码暂未同步，原有密码已保留"
+      return
     }
     // an older build's passwords are not in the book yet: they need one look (fingerprint) to be added
     if (!pwHinted) {
@@ -368,26 +428,31 @@ object Sync {
       if (n > 0) { Store.show("本机有 $n 个密码还没加入同步，去 我的 › 加密同步 里加入") }
     }
   }
-  private fun readPw(c: SyncConf): Remote {
-    if (c.provider == "webdav") return davRead(c.url ?: "", c.user ?: "", c.token, PwSync.FILE)
+  private fun readPw(c: SyncConf, expected: Long): Remote {
+    if (c.provider == "webdav") return davRead(c.url ?: "", c.user ?: "", c.token, PwSync.FILE, expected)
     val prov = c.provider ?: "github"
     var id = PwSync.gistFor(c.gistId)
     if (id == null && pwLooked != c.gistId) {
-      // once per run of the app: is there a pw gist from another device?
-      val list = api("/gists?per_page=100", token = c.token, prov = prov) as? JsonArray ?: JsonArray(emptyList())
+      val list = api("/gists?per_page=100", token = c.token, prov = prov, expected = expected) as? JsonArray ?: JsonArray(emptyList())
+      checkGeneration(expected)
       id = idOf((list.firstOrNull { ((it as? JsonObject)?.get("files") as? JsonObject)?.containsKey(PwSync.FILE) == true } as? JsonObject)?.get("id"))
       pwLooked = c.gistId
       if (id != null) PwSync.setGist(c.gistId, id)
     }
     if (id == null) return Remote(null)
-    return try { Remote(readGist(id, c.token, prov, PwSync.FILE)) } catch (e: SyncError) { PwSync.setGist(c.gistId, null); pwLooked = null; throw e }
+    return try { Remote(readGist(id, c.token, prov, PwSync.FILE, expected)) }
+    catch (error: SyncError) { checkGeneration(expected); PwSync.setGist(c.gistId, null); pwLooked = null; throw error }
   }
-  private fun writePw(c: SyncConf, content: String, etag: String?): Boolean {
-    if (c.provider == "webdav") return davWrite(c.url ?: "", c.user ?: "", c.token, content, etag, file = PwSync.FILE)
+  private fun writePw(c: SyncConf, content: String, remote: Remote, expected: Long): Boolean {
+    if (c.provider == "webdav") return davWrite(c.url ?: "", c.user ?: "", c.token, content, remote.etag, remote.text == null, file = PwSync.FILE, expected = expected)
     val prov = c.provider ?: "github"
     val id = PwSync.gistFor(c.gistId)
-    if (id != null) { api("/gists/$id", "PATCH", filesBody(content, file = PwSync.FILE, desc = PwSync.DESC), c.token, prov); return true }
-    val made = api("/gists", "POST", filesBody(content, public = false, file = PwSync.FILE, desc = PwSync.DESC), c.token, prov) as? JsonObject
+    if (id != null) {
+      api("/gists/$id", "PATCH", filesBody(content, file = PwSync.FILE, desc = PwSync.DESC), c.token, prov, expected)
+      return true
+    }
+    val made = api("/gists", "POST", filesBody(content, public = false, file = PwSync.FILE, desc = PwSync.DESC), c.token, prov, expected) as? JsonObject
+    checkGeneration(expected)
     idOf(made?.get("id"))?.let { PwSync.setGist(c.gistId, it) }
     return true
   }
@@ -432,7 +497,9 @@ object Sync {
       // first device on this server: create AccountAtlas/ and put the file there now, so a bad address shows up here
       if (existing == null) withContext(Dispatchers.IO) {
         davMkdir(base!!, u, token)
-        davWrite(base, u, token, AtlasCrypto.sealData(Store.data, k, salt), null)
+        if (!davWrite(base, u, token, AtlasCrypto.sealData(Store.realData(), k, salt), null, creating = true)) {
+          throw SyncError("另一台设备已创建同步文件，请重新连接")
+        }
       }
     } else if (gid == null) {
       val content = AtlasCrypto.sealData(Store.data, k, salt)
@@ -441,6 +508,7 @@ object Sync {
     }
     val connection = SyncConf(prov, token, salt, AtlasCrypto.b64(k), gid, 0.0, base, if (dav) u else null)
     if (!persistConf(connection)) throw SyncError("无法把同步凭据保存到系统钥匙串，请解锁设备后重试")
+    generation++; passwordSyncWarning = ""; pwLooked = null; pwHinted = false
     conf = connection
     clearUploadedPics()
     key = k; state = "idle"
@@ -468,7 +536,8 @@ object Sync {
       return
     }
     conf?.let { SavedConns.remember(saved(it, null)) }
-    conf = null; key = null; state = "off"; err = ""; clearUploadedPics()
+    generation++; http.dispatcher.cancelAll(); timer?.cancel(); again = false
+    conf = null; key = null; state = "off"; err = ""; passwordSyncWarning = ""; clearUploadedPics()
   }
 
   /** one tap on a saved connection: the normal enable path with the saved values */

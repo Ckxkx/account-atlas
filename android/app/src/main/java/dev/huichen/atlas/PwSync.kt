@@ -39,7 +39,7 @@ data class PwItem(val p: String? = null, val u: Long = 0, val d: Boolean? = null
 }
 
 @Serializable
-data class PwBook(val v: Int = 1, val pw: Map<String, PwItem> = emptyMap())
+data class PwBook(val v: Int, val pw: Map<String, PwItem>)
 
 /** pure merge logic (unit tested in PwSyncTest) */
 object PwMerge {
@@ -60,7 +60,11 @@ object PwMerge {
   fun changes(before: Map<String, PwItem>, after: Map<String, PwItem>): Map<String, PwItem> =
     after.filter { (k, v) -> !v.held && before[k] != v }
   fun encode(m: Map<String, PwItem>): String = JSON.encodeToString(PwBook.serializer(), PwBook(1, m.toSortedMap()))
-  fun decode(s: String): Map<String, PwItem> = JSON.decodeFromString(PwBook.serializer(), s).pw
+  fun decode(s: String): Map<String, PwItem> {
+    val book = JSON.decodeFromString(PwBook.serializer(), s)
+    if (book.v != 1) throw SyncError("当前版本无法读取云端密码库，原文件已保留")
+    return book.pw
+  }
   /** a password that is saved on this device but not (yet) in the book as a value: to be added with authentication */
   fun unsynced(vaultIds: Collection<String>, m: Map<String, PwItem>) = vaultIds.filter { m[it] == null || m[it]!!.held }.sorted()
 }

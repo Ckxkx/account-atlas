@@ -454,7 +454,7 @@ struct SyncView: View {
     pwCount = PwSync.book().values.filter { $0.p != nil && !$0.dead }.count
   }
   private func fill(_ s: SavedConn) {
-    prov = s.provider; token = s.token; pass = s.pass ?? ""; davUser = s.user ?? ""; davUrl = s.url ?? ""
+    prov = s.provider; token = ""; pass = ""; davUser = s.user ?? ""; davUrl = s.url ?? ""
     davPick = Sync.DAV_PRESETS.first(where: { !$0.url.isEmpty && $0.url == davUrl })?.id ?? (s.provider == "webdav" ? "custom" : "")
   }
   private func revealPass(savedID: String? = nil) {
@@ -505,8 +505,7 @@ struct SyncView: View {
         store.setKind(store.kind)
         store.show(found ? "已重新连接，云端数据已合并" : "同步已开启")
       } catch {
-        // expired token, changed 同步密码, server moved…: the normal form, filled in, with the reason
-        fill(s); self.error = ((error as? SyncError)?.errorDescription ?? error.localizedDescription) + "。已帮你填好，改一下再开启。"
+        fill(s); self.error = ((error as? SyncError)?.errorDescription ?? error.localizedDescription) + "。请重新填写凭据，可在已保存的连接中验证后查看同步密码。"
       }
       busy = false; joining = nil; reload()
     }
@@ -528,10 +527,14 @@ struct SyncView: View {
           }.padding(.vertical, 4)
           Button("立即同步") { Task { await sync.run() } }.disabled(sync.state == "syncing")
           Button("查看同步密码") { revealPass() }
-        } footer: { Text("查看同步密码需要验证面容 ID 或触控 ID。") }
+        } footer: {
+          if sync.usesLocalHTTP { Text("当前使用局域网 HTTP，WebDAV 凭据会明文传送。建议改用 HTTPS。").foregroundStyle(.orange) }
+          else { Text("查看同步密码需要验证面容 ID 或触控 ID。") }
+        }
         Section {
+          if !sync.passwordSyncWarning.isEmpty { Text(sync.passwordSyncWarning).foregroundStyle(.orange) }
           if unsynced > 0 { Button("把本机的 \(unsynced) 个密码加入同步") { addPasswords() } }
-          else { Text(pwCount > 0 ? "已同步 \(pwCount) 个密码" : "还没有保存密码").foregroundStyle(.secondary) }
+          else if sync.passwordSyncWarning.isEmpty { Text(pwCount > 0 ? "已同步 \(pwCount) 个密码" : "还没有保存密码").foregroundStyle(.secondary) }
         } header: { Text("网站密码") } footer: {
           Text("保存在本机的网站与 App 密码会先用同步密码加密，再单独存一份到你的同步空间，其他设备开同步后就能看到（网页版看不到）。查看和复制仍要验证\(AppLock.biometryName)。" + (unsynced > 0 ? "以前存的密码要验证一次才能加入。" : ""))
         }
@@ -588,6 +591,10 @@ struct SyncView: View {
             }.scrollIndicators(.hidden).listRowInsets(EdgeInsets())
             TextField("https://example.com/dav/", text: $davUrl).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
               .focused($urlFocused)
+            if davUrl.trimmingCharacters(in: .whitespacesAndNewlines).lowercased().hasPrefix("http://") {
+              Text("局域网 HTTP 会明文传送 WebDAV 凭据，建议使用 HTTPS。")
+                .font(.footnote).foregroundStyle(.orange)
+            }
             TextField(nut ? "账号（坚果云登录邮箱）" : "账号", text: $davUser).keyboardType(.emailAddress).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField(nut || davUrl.contains("koofr") ? "应用密码" : "密码", text: $token).textInputAutocapitalization(.never).autocorrectionDisabled()
             SecureField("同步密码", text: $pass)
@@ -625,7 +632,10 @@ struct SyncView: View {
     }
     .navigationTitle("加密同步").navigationBarTitleDisplayMode(.inline)
     .onAppear { reload() }
-    .onChange(of: sync.on) { _, _ in hidePass(); reload() }
+    .onChange(of: sync.on) { _, enabled in
+      if enabled { token = ""; pass = "" }
+      hidePass(); reload()
+    }
     .onChange(of: sync.state) { _, _ in reload() }
     .onChange(of: phase) { _, value in
       if value == .inactive { shownPass = nil }

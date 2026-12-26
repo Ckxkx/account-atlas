@@ -643,6 +643,7 @@ private fun SyncPage(active: Boolean, back: () -> Unit) {
   val act = ctx.fragmentActivity()
   val pageActive by rememberUpdatedState(active)
   LaunchedEffect(active) { if (!active) shownPass = null }
+  LaunchedEffect(Sync.on) { if (Sync.on) { token = ""; pass = "" } }
   DisposableEffect(act) {
     val observer = LifecycleEventObserver { _, event ->
       if (event == Lifecycle.Event.ON_PAUSE) shownPass = null
@@ -663,7 +664,7 @@ private fun SyncPage(active: Boolean, back: () -> Unit) {
     }
   }
   fun fill(s: SavedConn) {
-    prov = s.provider; token = s.token; pass = s.pass ?: ""; davUser = s.user ?: ""
+    prov = s.provider; token = ""; pass = ""; davUser = s.user ?: ""
     val u = s.url ?: ""
     davUrl = androidx.compose.ui.text.input.TextFieldValue(u)
     davPick = Sync.DAV_PRESETS.firstOrNull { it.url.isNotEmpty() && it.url == u }?.id ?: if (s.provider == "webdav") "custom" else ""
@@ -677,7 +678,7 @@ private fun SyncPage(active: Boolean, back: () -> Unit) {
         Store.setKind(Store.kind)
         Store.show(if (found) "已重新连接，云端数据已合并" else "同步已开启")
       } catch (e: Exception) {
-        fill(s); error = (e.message ?: "连接失败") + "。已帮你填好，改一下再开启。"
+        fill(s); error = (e.message ?: "连接失败") + "。请重新填写凭据，可在已保存的连接中验证后查看同步密码。"
       }
       busy = false; joining = null
     }
@@ -686,7 +687,7 @@ private fun SyncPage(active: Boolean, back: () -> Unit) {
     SheetBar("我的", "加密同步", null, onLeft = back, leftIcon = true)
     FormScroll {
       if (Sync.on) {
-        FormGroup(footer = "查看同步密码需要验证指纹或人脸。") {
+        FormGroup(footer = if (Sync.usesLocalHTTP) "当前使用局域网 HTTP，WebDAV 凭据会明文传送。建议改用 HTTPS。" else "查看同步密码需要验证指纹或人脸。") {
           Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             val (ic, c) = when (Sync.state) { "error" -> Icons.Outlined.ErrorOutline to hex("#ff9f0a"); "syncing" -> Icons.Outlined.CloudSync to pal.accent; else -> Icons.Outlined.CheckCircle to pal.accent }
             Icon(ic, null, Modifier.size(32.dp), tint = c)
@@ -704,11 +705,14 @@ private fun SyncPage(active: Boolean, back: () -> Unit) {
         }
         FormGroup("网站密码", footer = "保存在本机的网站与 App 密码会先用同步密码加密，再单独存一份到你的同步空间，其他设备开同步后就能看到（网页版看不到）。查看和复制仍要验证指纹或锁屏密码。" +
           (if (unsynced > 0) "以前存的密码要逐个验证一次才能加入。" else "")) {
+          if (Sync.passwordSyncWarning.isNotEmpty()) {
+            T(Sync.passwordSyncWarning, 15f, color = hex("#ff9f0a"), modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+          }
           if (unsynced > 0) SettingRow(null, "把本机的 $unsynced 个密码加入同步", color = pal.accent) {
             val activity = act ?: return@SettingRow
             PwVault.addToSync(activity) { n -> if (n > 0) { Store.show("已加入 $n 个密码，正在同步"); Sync.runNow() } }
           }
-          else SettingRow(null, if (pwCount > 0) "已同步 $pwCount 个密码" else "还没有保存密码", color = pal.secondary)
+          else if (Sync.passwordSyncWarning.isEmpty()) SettingRow(null, if (pwCount > 0) "已同步 $pwCount 个密码" else "还没有保存密码", color = pal.secondary)
         }
         FormGroup(footer = "关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次点一下就能重新开启。") {
           SettingRow(null, "关闭同步", color = pal.red) { askOff = true }
@@ -768,6 +772,10 @@ private fun SyncPage(active: Boolean, back: () -> Unit) {
                 textStyle = androidx.compose.ui.text.TextStyle(color = pal.primary, fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
                 cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.accent),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false, capitalization = androidx.compose.ui.text.input.KeyboardCapitalization.None))
+            }
+            if (url.trim().startsWith("http://", ignoreCase = true)) {
+              T("局域网 HTTP 会明文传送 WebDAV 凭据，建议使用 HTTPS。", 13f, color = hex("#ff9f0a"),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             }
             Divider()
             PlainField(davUser, { davUser = it }, if (nut) "账号（坚果云登录邮箱）" else "账号", KeyboardType.Email)

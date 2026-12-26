@@ -22,7 +22,7 @@ struct PwItem: Codable, Equatable {
   var held: Bool { !dead && p == nil }
 }
 
-struct PwBook: Codable { var v: Int = 1; var pw: [String: PwItem] = [:] }
+struct PwBook: Codable { var v: Int; var pw: [String: PwItem] }
 
 enum PwMerge {
   private static func rank(_ x: PwItem) -> Int { x.dead ? 2 : x.p != nil ? 1 : 0 }
@@ -46,7 +46,11 @@ enum PwMerge {
     let e = JSONEncoder(); e.outputFormatting = .sortedKeys
     return (try? e.encode(PwBook(v: 1, pw: m))) ?? Data()
   }
-  static func decode(_ d: Data) throws -> [String: PwItem] { try JSONDecoder().decode(PwBook.self, from: d).pw }
+  static func decode(_ d: Data) throws -> [String: PwItem] {
+    let book = try JSONDecoder().decode(PwBook.self, from: d)
+    guard book.v == 1 else { throw SyncError.msg("当前版本无法读取云端密码库，原文件已保留") }
+    return book.pw
+  }
   static func unsynced(_ vaultIds: [String], _ m: [String: PwItem]) -> [String] {
     vaultIds.filter { m[$0] == nil || m[$0]!.held }.sorted()
   }

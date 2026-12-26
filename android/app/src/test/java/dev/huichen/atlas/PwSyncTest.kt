@@ -3,6 +3,7 @@ package dev.huichen.atlas
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import javax.crypto.KeyGenerator
@@ -12,6 +13,18 @@ class PwSyncTest {
   private fun pw(p: String, u: Long) = PwItem(p, u)
   private fun del(u: Long) = PwItem(null, u, true)
   private fun held(u: Long) = PwItem(null, u)
+
+  @Test fun onlyMissingOrVerifiedPasswordBooksCanBeMerged() {
+    val key = ByteArray(32) { 7 }
+    val salt = "AQIDBA=="
+    val book = mapOf("a" to PwItem("fixture", 1))
+    val encrypted = AtlasCrypto.seal(PwMerge.encode(book).toByteArray(), key, salt)
+    assertEquals(book, Sync.passwordBook(encrypted, salt, key))
+    assertTrue(Sync.passwordBook(null, salt, key).isEmpty())
+    assertThrows(SyncError::class.java) { Sync.passwordBook(encrypted, "BAQBAg==", key) }
+    assertThrows(SyncError::class.java) { Sync.passwordBook("{}", salt, key) }
+    assertThrows(SyncError::class.java) { PwMerge.decode("""{"v":2,"pw":{}}""") }
+  }
 
   @Test fun newerWinsPerId() {
     val a = mapOf("x" to pw("old", 1), "y" to pw("mine", 5))
