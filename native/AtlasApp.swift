@@ -310,7 +310,7 @@ extension EnvironmentValues {
 /// page is off screen, so it never flashes before animating.
 ///
 /// `fade: true` (卡包 / 全部 App, 2.8.1): put on the page's scroll content only, inside its NavigationStack, which
-/// holds no live Liquid Glass (see LiquidPanel / ChipChrome), so it can cross-fade on every iOS version: it comes
+/// holds no live Liquid Glass (see surface / filterChip), so it can cross-fade on every iOS version: it comes
 /// in from 0 opacity and 24 pt to the side in ~0.3 s while the tab bar fades the outgoing page out. Reduce Motion:
 /// no slide and no fade, the page just appears as before.
 struct TabEnter: ViewModifier {
