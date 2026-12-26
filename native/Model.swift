@@ -360,6 +360,11 @@ struct Account: Codable, Identifiable, Hashable {
   var identityIds: [String] = []
   var notes: String = ""
   var handle: String? = nil
+  var showUsername: Bool? = nil
+  var titleUsername: String? {
+    guard showUsername == true, let handle, !handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+    return handle
+  }
   var createdAt: Double = nowMS()
   var updatedAt: Double? = nil
   /// custom / App Store icon: a data:image/png|jpeg;base64 URL (square, ≤128 px). nil = preset/favicon.
@@ -369,9 +374,10 @@ struct Account: Codable, Identifiable, Hashable {
   /// fields from newer clients, written back untouched
   var extra: [String: JSONValue] = [:]
 
-  init(id: String = newID(), name: String, domain: String, category: String, identityIds: [String], notes: String = "", handle: String? = nil, createdAt: Double = nowMS(), icon: String? = nil) {
+  init(id: String = newID(), name: String, domain: String, category: String, identityIds: [String], notes: String = "", handle: String? = nil, createdAt: Double = nowMS(), icon: String? = nil, showUsername: Bool? = nil) {
     self.id = id; self.name = name; self.domain = domain; self.category = category; self.identityIds = identityIds; self.notes = notes; self.handle = handle; self.createdAt = createdAt
     self.icon = (icon?.isEmpty ?? true) ? nil : icon
+    self.showUsername = showUsername == true ? true : nil
   }
   init(from d: Decoder) throws {
     let c = try d.container(keyedBy: CodingKeys.self)
@@ -383,6 +389,7 @@ struct Account: Codable, Identifiable, Hashable {
     notes = (try? c.decode(String.self, forKey: .notes)) ?? ""
     let h = try? c.decode(String.self, forKey: .handle)
     handle = (h?.isEmpty ?? true) ? nil : h
+    showUsername = (try? c.decode(Bool.self, forKey: .showUsername)) == true ? true : nil
     createdAt = (try? c.decode(Double.self, forKey: .createdAt)) ?? nowMS()
     updatedAt = try? c.decode(Double.self, forKey: .updatedAt)
     let ic = try? c.decode(String.self, forKey: .icon)
@@ -390,7 +397,7 @@ struct Account: Codable, Identifiable, Hashable {
     demo = (try? c.decode(Bool.self, forKey: .demo)) == true ? true : nil
     extra = unknownFields(d, known: Set(CodingKeys.allCases.map(\.rawValue)))
   }
-  enum CodingKeys: String, CodingKey, CaseIterable { case id, name, domain, category, identityIds, notes, handle, createdAt, updatedAt, icon, demo }
+  enum CodingKeys: String, CodingKey, CaseIterable { case id, name, domain, category, identityIds, notes, handle, showUsername, createdAt, updatedAt, icon, demo }
   // written by hand so an empty icon is never written (old clients just see the key missing)
   func encode(to e: Encoder) throws {
     if !extra.isEmpty {
@@ -406,6 +413,7 @@ struct Account: Codable, Identifiable, Hashable {
     try c.encode(identityIds, forKey: .identityIds)
     try c.encode(notes, forKey: .notes)
     try c.encodeIfPresent(handle, forKey: .handle)
+    if showUsername == true { try c.encode(true, forKey: .showUsername) }
     try c.encode(createdAt, forKey: .createdAt)
     try c.encodeIfPresent(updatedAt, forKey: .updatedAt)
     if let icon, !icon.isEmpty { try c.encode(icon, forKey: .icon) }
@@ -592,8 +600,6 @@ struct Toast: Identifiable, Equatable {
 
 enum Route: Identifiable, Equatable {
   case identity(String), account(String), newIdentity(String), editIdentity(String), editAccount(String), picker(String?), settings
-  /// 存密码 for several entries added at once
-  case pwBatch([String])
   /// 2.5: a new 微信 / QQ already bound to this email / phone
   case newBound(String)
   case share
@@ -608,7 +614,6 @@ enum Route: Identifiable, Equatable {
     case .settings: return "s"
     case .newBound(let s): return "nb" + s
     case .share: return "sh"
-    case .pwBatch(let s): return "pb" + s.joined(separator: ",")
     }
   }
 }
@@ -671,12 +676,6 @@ final class Store {
   @ObservationIgnored private var realSnap: AtlasData? = nil
   /// 操作演示 step: add -> pick -> next -> who -> save -> map; nil = off
   var tourStep: String? = nil
-  /// a site / App was just added on its own: ask once whether to save its password on this device
-  var askPassword: String? = nil
-  /// open the 添加密码 field as soon as this account's detail shows
-  var pwAutoEdit: String? = nil
-  /// several entries were just added at once: offer to save their passwords (a short list)
-  var askPasswords: [String]? = nil
   var tourFirstRun = false
   var tourRects: [String: CGRect] = [:]
   /// the restore point offered in 设置 (demo | import | wipe | restore)
@@ -792,6 +791,7 @@ final class Store {
   /// labels and usernames: shown unless 隐藏用户名 is on (2.5 level 2)
   func labelText(_ s: String) -> String { hideNames ? maskName(s) : s }
   func handleText(_ h: String) -> String { labelText(h) }
+  func accountTitle(_ a: Account) -> String { a.titleUsername.map(handleText) ?? a.name }
   func title(_ i: Identity) -> String { i.label.isEmpty ? display(i) : labelText(i.label) }
 
   // every change goes through here: snapshot for undo, stamp, persist, sync.

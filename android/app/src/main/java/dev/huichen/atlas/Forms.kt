@@ -1,5 +1,6 @@
 package dev.huichen.atlas
 
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -82,6 +83,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -518,11 +520,26 @@ private fun SuggestRow(title: String, sub: String, onClick: () -> Unit, icon: @C
 }
 
 @Composable
+private fun AccountTitleChoice(username: String, showUsername: Boolean, onChange: (Boolean) -> Unit) {
+  var menu by remember { mutableStateOf(false) }
+  val hasUsername = username.isNotBlank()
+  Box {
+    SettingRow(null, "展示名称", trailing = { T(if (hasUsername && showUsername) "用户名" else "软件名", 17f, color = pal.secondary) },
+      onClick = if (hasUsername) ({ menu = true }) else null)
+    DropdownMenu(menu && hasUsername, { menu = false }) {
+      DropdownMenuItem({ Text("软件名") }, { onChange(false); menu = false })
+      DropdownMenuItem({ Text("用户名") }, { onChange(true); menu = false })
+    }
+  }
+}
+
+@Composable
 fun AccountForm(existing: Account) {
   var name by remember { mutableStateOf(existing.name) }
   var domain by remember { mutableStateOf(existing.domain) }
   var category by remember { mutableStateOf(existing.category) }
   var handle by remember { mutableStateOf(existing.handle ?: "") }
+  var showUsername by remember { mutableStateOf(existing.showUsername == true) }
   var notes by remember { mutableStateOf(existing.notes) }
   var ids by remember { mutableStateOf(existing.identityIds) }
   var icon by remember { mutableStateOf(existing.icon) }
@@ -579,9 +596,10 @@ fun AccountForm(existing: Account) {
   Column {
     // pending: an App Store icon still downloading, saving now would drop it
     SheetBar("取消", "编辑", "保存", name.isNotBlank() && pending == null) {
+      val username = handle.trim().ifEmpty { null }
       Store.mutate("已保存") { s -> s.copy(accounts = s.accounts.map {
-        if (it.id == existing.id) it.copy(name = name.trim(), domain = cleanDomain(domain), category = category, notes = notes.trim(), handle = handle.trim().ifEmpty { null }, identityIds = ids,
-          icon = icon?.ifBlank { null }) else it
+        if (it.id == existing.id) it.copy(name = name.trim(), domain = cleanDomain(domain), category = category, notes = notes.trim(), handle = username,
+          identityIds = ids, icon = icon?.ifBlank { null }, showUsername = true.takeIf { showUsername && username != null }) else it
       }) }
       Store.pop()
     }
@@ -626,7 +644,9 @@ fun AccountForm(existing: Account) {
           }
         }
         Divider()
-        Field(handle, { handle = it }, "账号名（可选）")
+        Field(handle, { handle = it }, "用户名（可选）")
+        Divider()
+        AccountTitleChoice(handle, showUsername) { showUsername = it }
         Divider()
         Box {
           Row(Modifier.fillMaxWidth().press(1f) { catMenu = true }.padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -709,6 +729,13 @@ fun PickerSheet(presetIdentity: String?) {
   var cat by remember { mutableStateOf("常用") }
   val picked = remember { mutableStateListOf<Preset>() }
   val handles = remember { mutableStateMapOf<String, String>() }
+  val passwords = remember { mutableStateMapOf<String, String>() }
+  val displayUsernames = remember { mutableStateMapOf<String, Boolean>() }
+  var saving by remember { mutableStateOf(false) }
+  var passwordError by remember { mutableStateOf(false) }
+  val canEnterPasswords = !Tour.on && !Store.sandbox
+  val focus = LocalFocusManager.current
+  BackHandler(enabled = saving) {}
   // during the 操作演示 the identity is picked by hand, as a step of its own
   var ids by remember { mutableStateOf(listOfNotNull(presetIdentity?.takeIf { !Tour.on })) }
   var step2 by remember { mutableStateOf(false) }
@@ -755,21 +782,28 @@ fun PickerSheet(presetIdentity: String?) {
     else if (icons[k] == null && h != null) HitThumb(h, size)
     else AppIcon(p.name, p.domain, size, icon = icons[k] ?: ownIcon(p), iconKey = if (icons[k] != null) "pick-$k" else "own-$k")
   }
+  fun deselect(p: Preset) {
+    val k = key(p)
+    picked.removeAll { key(it) == k }
+    passwords.remove(k); icons.remove(k); hitOf.remove(k)
+  }
   fun removeCustom(p: Preset) {
     hap(CONFIRM)
-    picked.removeAll { key(it) == key(p) }
+    deselect(p)
     Store.removeApp(p.name)
   }
 
-  fun save() {
-    val now = nowMS()
-    val made = picked.mapIndexed { k, p ->
-      val ph = photos[key(p)]
-      Account(newID(), p.name, p.domain, Store.catOr(p.category), ids, handle = handles[key(p)]?.trim()?.ifEmpty { null }, createdAt = now - k,
-        icon = if (ph != null) ph.ifEmpty { null } else icons[key(p)] ?: ownIcon(p))
-    }
+  fun finish(made: List<Account>, credentials: Map<String, String>) {
+    passwords.clear()
     Store.unhideApps(made.map { it.name })
-    Store.mutate(if (made.size == 1) "已添加 ${made[0].name}" else "已添加 ${made.size} 个网站与 App") { s -> s.copy(accounts = s.accounts + made) }
+    Store.mutate { s -> s.copy(accounts = s.accounts + made) }
+    credentials.forEach { (id, password) -> PwSync.noteSaved(id, password) }
+    val passwordIds = credentials.keys.toList()
+    val message = if (made.size == 1) "已添加 ${made[0].name}" else "已添加 ${made.size} 个网站与 App"
+    Store.show(message, "撤销") {
+      Store.undo()
+      passwordIds.filter { Store.account(it) == null }.forEach { PwVault.delete(it) }
+    }
     // App Store icons still downloading: attach them when they arrive
     made.filter { it.icon == null && photos[it.name.lowercase()] == null }.forEach { a ->
       val h = hitOf[a.name.lowercase()] ?: return@forEach
@@ -778,11 +812,39 @@ fun PickerSheet(presetIdentity: String?) {
         if (Store.account(a.id)?.icon == null) { Store.data = Store.data.copy(accounts = Store.data.accounts.map { if (it.id == a.id && it.icon == null) it.copy(icon = ic) else it }); Store.save() }
       }
     }
-    // one new entry (not the 操作演示): offer to save its password; several at once: the same, as a short list
-    if (made.size == 1 && !Tour.on && !Store.sandbox) Store.askPassword = made[0].id
-    if (made.size > 1 && !Tour.on && !Store.sandbox) Store.askPasswords = made.map { it.id }
     Store.pop()
     Tour.saved()
+  }
+
+  fun save() {
+    if (saving || picked.isEmpty()) return
+    val entry = Store.routes.lastOrNull()?.takeIf { it.route is Route.Picker } ?: return
+    fun formOpen() = Store.routes.lastOrNull()?.key == entry.key
+    val now = nowMS()
+    val made = picked.mapIndexed { index, p ->
+      val k = key(p)
+      val ph = photos[k]
+      val username = handles[k]?.trim()?.ifEmpty { null }
+      Account(newID(), p.name, p.domain, Store.catOr(p.category), ids, handle = username, createdAt = now - index,
+        icon = if (ph != null) ph.ifEmpty { null } else icons[k] ?: ownIcon(p),
+        showUsername = true.takeIf { displayUsernames[k] == true && username != null })
+    }
+    val credentials = if (canEnterPasswords) made.mapNotNull { a ->
+      passwords[a.name.lowercase()]?.takeIf { it.isNotEmpty() }?.let { a.id to it }
+    }.toMap() else emptyMap()
+    focus.clearFocus()
+    if (credentials.isEmpty()) { finish(made, credentials); return }
+    val act = ctx.fragmentActivity() ?: run { passwordError = true; return }
+    passwordError = false
+    saving = true
+    scope.launch {
+      try {
+        val saved = PwVault.storeNew(act, credentials) { formOpen() && !Store.sandbox }
+        if (formOpen()) {
+          if (saved) finish(made, credentials) else passwordError = true
+        }
+      } finally { saving = false }
+    }
   }
 
   AnimatedContent(step2, transitionSpec = {
@@ -817,7 +879,7 @@ fun PickerSheet(presetIdentity: String?) {
               Box(Modifier.animateItem(fadeInSpec = calm(), placementSpec = calm(), fadeOutSpec = calm()).then(if (p == list.firstOrNull()) Modifier.tourAnchor("tile") else Modifier), contentAlignment = Alignment.TopCenter) {
                 Column(Modifier.fillMaxWidth().press(1f, onLongClick = if (mine) ({ hap(TICK); menuFor = k }) else null) {
                   hap(TICK)
-                  if (on) { picked.removeAll { key(it) == k }; icons.remove(k); hitOf.remove(k) }
+                  if (on) deselect(p)
                   else {
                     picked.add(p)
                     if (match != null) { hitOf[k] = match; scope.launch { AppStore.icon(match)?.let { if (picked.any { key(it) == k }) icons[k] = it } } }
@@ -853,7 +915,7 @@ fun PickerSheet(presetIdentity: String?) {
               val sc by animateFloatAsState(if (on) 0.92f else 1f, calm(), label = "pk")
               Column(Modifier.press(1f) {
                 hap(TICK)
-                if (on) { picked.removeAll { key(it) == k }; icons.remove(k) }
+                if (on) deselect(p)
                 else {
                   picked.add(p); hitOf[k] = h
                   scope.launch { AppStore.icon(h)?.let { if (picked.any { key(it) == k }) icons[k] = it } }
@@ -899,12 +961,17 @@ fun PickerSheet(presetIdentity: String?) {
       }
     } else {
       Column {
-        SheetBar("返回", "选择身份", "保存", onLeft = { step2 = false }, leftIcon = true, rightAnchor = "save") { save() }
+        SheetBar(if (saving) null else "返回", "填写账号信息", if (saving) "保存中…" else "保存", !saving && picked.isNotEmpty(),
+          onLeft = { step2 = false }, leftIcon = true, rightAnchor = "save") { save() }
         FormScroll {
-          FormGroup("${picked.size} 个网站与 App", "同一个网站有几个账号，可以分别记一条，用账号名区分。点图标可以更换。") {
-            picked.forEachIndexed { n, p ->
-              if (n > 0) Divider()
-              val k = key(p)
+          if (passwordError) {
+            T("密码未保存。请重试系统验证，或清空密码后保存。", 13f, color = pal.red,
+              modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp))
+          }
+          picked.forEachIndexed { index, p ->
+            val k = key(p)
+            val footer = if (canEnterPasswords && index == picked.lastIndex) "保存密码时需要系统验证，密码会存入系统钥匙串。开启加密同步后，密码会加密同步到其他设备。" else null
+            FormGroup(footer = footer) {
               Row(Modifier.padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                   Box(Modifier.press(0.92f) { iconMenuFor = k }) {
@@ -922,11 +989,17 @@ fun PickerSheet(presetIdentity: String?) {
                   }
                 }
                 Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                  T(p.name, 16f, FontWeight.SemiBold)
-                  Field(handles[k] ?: "", { handles[k] = it }, "账号名（可选）", size = 14f, raw = true)
-                }
+                T(p.name, 16f, FontWeight.SemiBold)
               }
+              Divider()
+              val username = handles[k].orEmpty()
+              Field(username, { handles[k] = it }, "用户名（可选）")
+              if (canEnterPasswords) {
+                Divider()
+                SecretField(passwords[k].orEmpty(), { passwords[k] = it; passwordError = false }, "密码（可选）", enabled = !saving)
+              }
+              Divider()
+              AccountTitleChoice(username, displayUsernames[k] == true) { displayUsernames[k] = it }
             }
           }
           FormGroup("怎么登录 / 用哪个身份", "可以多选：比如用邮箱注册、再绑了手机号，或者用微信、QQ 登录。列表里没有的，点「新建身份」。") {

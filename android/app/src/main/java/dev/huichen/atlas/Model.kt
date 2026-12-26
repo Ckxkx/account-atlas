@@ -335,7 +335,10 @@ data class Account(
   val demo: Boolean? = null,
   /** fields from newer clients, written back untouched (AccountSerializer) */
   @kotlinx.serialization.Transient val extra: Map<String, JsonElement> = emptyMap(),
-)
+  val showUsername: Boolean? = null,
+) {
+  val titleUsername: String? get() = handle?.takeIf { showUsername == true && it.isNotBlank() }
+}
 
 /** Account with unknown keys kept: a newer client's fields come back in [Account.extra] and are written out
  *  again, so this build never drops them when it rewrites an account (like Model.swift's extra). */
@@ -346,7 +349,9 @@ object AccountSerializer : KSerializer<Account> {
   override fun deserialize(decoder: Decoder): Account {
     val d = decoder as? JsonDecoder ?: return base.deserialize(decoder)
     val o = d.decodeJsonElement().jsonObject
-    val a = d.json.decodeFromJsonElement(base, o)
+    val title = o["showUsername"]
+    val normalized = if (title == null || title == JsonPrimitive(true)) o else JsonObject(o - "showUsername")
+    val a = d.json.decodeFromJsonElement(base, normalized)
     val x = o.filterKeys { it !in known }
     return if (x.isEmpty()) a else a.copy(extra = x)
   }

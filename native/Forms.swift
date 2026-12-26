@@ -347,6 +347,18 @@ struct IdentityForm: View {
   }
 }
 
+private struct AccountTitlePicker: View {
+  let hasUsername: Bool
+  @Binding var showUsername: Bool
+
+  var body: some View {
+    Picker("展示名称", selection: Binding(get: { hasUsername && showUsername }, set: { showUsername = $0 })) {
+      Text("软件名").tag(false)
+      Text("用户名").tag(true)
+    }.disabled(!hasUsername)
+  }
+}
+
 struct AccountForm: View {
   @Environment(Store.self) var store
   @Environment(\.dismiss) var dismiss
@@ -355,6 +367,7 @@ struct AccountForm: View {
   @State private var domain: String
   @State private var category: String
   @State private var handle: String
+  @State private var showUsername: Bool
   @State private var notes: String
   @State private var ids: [String]
   @State private var icon: String?
@@ -372,6 +385,7 @@ struct AccountForm: View {
     self.existing = existing
     _name = State(initialValue: existing.name); _domain = State(initialValue: existing.domain)
     _category = State(initialValue: existing.category); _handle = State(initialValue: existing.handle ?? "")
+    _showUsername = State(initialValue: existing.showUsername == true)
     _notes = State(initialValue: existing.notes); _ids = State(initialValue: existing.identityIds)
     _icon = State(initialValue: existing.icon)
   }
@@ -412,7 +426,8 @@ struct AccountForm: View {
               TextField("域名（可选）", text: $domain).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().foregroundStyle(.secondary)
             }
           }.padding(.vertical, 4)
-          TextField("账号名（可选）", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
+          TextField("用户名（可选）", text: $handle).textInputAutocapitalization(.never).autocorrectionDisabled()
+          AccountTitlePicker(hasUsername: !handle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, showUsername: $showUsername)
           Picker("分类", selection: $category) { ForEach(pickerCats, id: \.self) { Text($0).tag($0) } }
           // 编辑分类…: the manager opens on top; coming back, a renamed category follows to its new name
           NavigationLink { CategoriesView() } label: { Text("编辑分类…").foregroundStyle(Color.accentColor) }
@@ -469,7 +484,9 @@ struct AccountForm: View {
               if let k = s.accounts.firstIndex(where: { $0.id == existing.id }) {
                 s.accounts[k].name = name.trimmingCharacters(in: .whitespaces); s.accounts[k].domain = cleanDomain(domain)
                 s.accounts[k].category = category; s.accounts[k].notes = notes.trimmingCharacters(in: .whitespacesAndNewlines)
-                let h = handle.trimmingCharacters(in: .whitespaces); s.accounts[k].handle = h.isEmpty ? nil : h
+                let h = handle.trimmingCharacters(in: .whitespacesAndNewlines)
+                s.accounts[k].handle = h.isEmpty ? nil : h
+                s.accounts[k].showUsername = showUsername && !h.isEmpty ? true : nil
                 s.accounts[k].identityIds = ids
                 s.accounts[k].icon = icon
                 s.accounts[k].demo = nil   // edited by the user: a sample app becomes theirs
@@ -686,6 +703,10 @@ struct PickerSheet: View {
   @State private var cat = "常用"
   @State private var picked: [Preset] = []
   @State private var handles: [String: String] = [:]
+  @State private var passwords: [String: String] = [:]
+  @State private var showUsername: [String: Bool] = [:]
+  @State private var passwordError: String? = nil
+  @State private var didSave = false
   @State private var ids: [String] = []
   @State private var step2 = false
   @State private var manual = false
@@ -836,9 +857,14 @@ struct PickerSheet: View {
   func remove(_ p: Preset) {
     withAnimation(Motion.snappy) {
       store.hideApp(p.name)
-      picked.removeAll { key($0) == key(p) }
+      deselect(p)
       if store.customApps.isEmpty && cat == "我添加的" { cat = "常用" }
     }
+  }
+  private func deselect(_ p: Preset) {
+    let k = key(p)
+    picked.removeAll { key($0) == k }
+    passwords[k] = nil; art[k] = nil; storeFor[k] = nil
   }
 
   func tile(_ p: Preset) -> some View {
@@ -847,7 +873,7 @@ struct PickerSheet: View {
     let match = storeMatch(p)
     return Button {
       withAnimation(Motion.snappy) {
-        if on { picked.removeAll { key($0) == key(p) }; art[key(p)] = nil; storeFor[key(p)] = nil; return }
+        if on { deselect(p); return }
         picked.append(p)
         if let match { fetchIcon(key(p), match) }
       }
@@ -874,7 +900,7 @@ struct PickerSheet: View {
     let on = picked.contains { key($0) == k }
     return Button {
       withAnimation(Motion.snappy) {
-        if on { picked.removeAll { key($0) == k }; art[k] = nil; storeFor[k] = nil; return }
+        if on { deselect(p); return }
         picked.append(p)
         fetchIcon(k, a)
       }
@@ -920,20 +946,30 @@ struct PickerSheet: View {
   }
 
   var chooseIdentities: some View {
-    Form {
-      Section {
-        ForEach(picked, id: \.name) { p in
+    let canSavePasswords = !store.sandbox && store.tourStep == nil
+    return Form {
+      ForEach(picked, id: \.name) { p in
+        let k = key(p)
+        Section {
           HStack(spacing: 12) {
-            Button { iconFor = key(p) } label: { pickedIcon(p, size: 36) }
+            Button { iconFor = k } label: { pickedIcon(p, size: 36) }
               .buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel("更换图标")
-            VStack(alignment: .leading, spacing: 2) {
-              Text(p.name).font(.system(size: 16, weight: .semibold))
-              TextField("账号名（可选）", text: Binding(get: { handles[key(p)] ?? "" }, set: { handles[key(p)] = $0 }))
-                .font(.system(size: 14)).textInputAutocapitalization(.never).autocorrectionDisabled()
-            }
+            Text(p.name).font(.system(size: 16, weight: .semibold))
+          }
+          TextField("用户名（可选）", text: Binding(get: { handles[k] ?? "" }, set: { handles[k] = $0 }))
+            .textInputAutocapitalization(.never).autocorrectionDisabled()
+          if canSavePasswords {
+            SecureField("密码（可选）", text: Binding(get: { passwords[k] ?? "" }, set: { passwords[k] = $0 }))
+              .textContentType(.password).textInputAutocapitalization(.never).autocorrectionDisabled()
+          }
+          AccountTitlePicker(hasUsername: !(handles[k] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                             showUsername: Binding(get: { showUsername[k] == true }, set: { showUsername[k] = $0 }))
+        } footer: {
+          if canSavePasswords && p.name == picked.last?.name {
+            Text("密码保存在系统钥匙串中。开启加密同步后，密码会加密同步到其他设备。")
           }
         }
-      } header: { Text("\(picked.count) 个网站与 App") } footer: { Text("同一个网站有几个账号，可以分别记一条，用账号名区分。点图标可以换成相册里的图片。") }
+      }
       Section {
         IdentityPicks(selected: $ids)
       } header: { Text("怎么登录 / 用哪个身份") } footer: { Text("可以多选：比如用邮箱注册、再绑了手机号，或者用微信、QQ 登录。列表里没有的，点「新建身份」。") }
@@ -954,36 +990,51 @@ struct PickerSheet: View {
         if let u = await IconCodec.dataURL(from: item) { withAnimation(Motion.snappy) { setIcon(k, u) } } else { store.show("这张图片读不出来") }
       }
     }
-    .navigationTitle("怎么登录").navigationBarTitleDisplayMode(.inline)
+    .alert("密码未保存", isPresented: Binding(get: { passwordError != nil }, set: { if !$0 { passwordError = nil } }), presenting: passwordError) { _ in
+      Button("好", role: .cancel) {}
+    } message: { Text($0) }
+    .navigationTitle("填写账号信息").navigationBarTitleDisplayMode(.inline)
     .toolbar {
       ToolbarItem(placement: .cancellationAction) { Button { step2 = false } label: { Label("返回", systemImage: "chevron.left") } }
-      ToolbarItem(placement: .confirmationAction) { Button { save() } label: { Text("保存").bold().background(TourAnchor(id: "save")) } }
+      ToolbarItem(placement: .confirmationAction) { Button { save() } label: { Text("保存").bold().background(TourAnchor(id: "save")) }.disabled(didSave) }
     }
   }
 
   func save() {
+    guard !didSave, !picked.isEmpty else { return }
     let now = nowMS()
     let made: [Account] = picked.enumerated().map { e in
       let k = e.offset, p = e.element
+      let username = (handles[key(p)] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
       return Account(name: p.name, domain: p.domain, category: store.catOr(p.category), identityIds: ids,
-              handle: (handles[key(p)] ?? "").trimmingCharacters(in: .whitespaces).isEmpty ? nil : handles[key(p)]!.trimmingCharacters(in: .whitespaces),
-              createdAt: now - Double(k), icon: p.icon)
+                     handle: username.isEmpty ? nil : username, createdAt: now - Double(k), icon: p.icon,
+                     showUsername: showUsername[key(p)] == true && !username.isEmpty ? true : nil)
     }
+    var savedPasswords: [String: String] = [:]
+    if !store.sandbox && store.tourStep == nil {
+      for a in made {
+        guard let password = passwords[a.name.lowercased()], !password.isEmpty else { continue }
+        if let error = PwKeychain.store(a.id, password) {
+          for id in savedPasswords.keys { PwKeychain.remove(id) }
+          passwordError = "\(a.name)：\(error)。可以重试，或留空后保存。"
+          return
+        }
+        savedPasswords[a.id] = password
+      }
+    }
+    didSave = true
+    passwords.removeAll()
     store.unhideApps(made.map(\.name))
-    store.mutate(made.count == 1 ? "已添加 \(made[0].name)" : "已添加 \(made.count) 个网站与 App") { s in
-      s.accounts.append(contentsOf: made)
+    store.mutate { $0.accounts.append(contentsOf: made) }
+    for (id, password) in savedPasswords { PwSync.noteSaved(id, password) }
+    let passwordIDs = Array(savedPasswords.keys)
+    let message = made.count == 1 ? "已添加 \(made[0].name)" : "已添加 \(made.count) 个网站与 App"
+    store.show(message, action: "撤销") { [weak store] in
+      guard let store else { return }
+      store.undo()
+      for id in passwordIDs where store.account(id) == nil { PwKeychain.delete(id) }
     }
     IconStore.shared.prefetch(made)
-    // one new entry (not the 操作演示): offer to save its password once the sheet is gone
-    if made.count == 1 && store.tourStep == nil && !store.sandbox {
-      let st = store, id = made[0].id
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { if st.route == nil { st.askPassword = id } }
-    }
-    // several at once: offer the same, as a short list of the new entries
-    if made.count > 1 && store.tourStep == nil && !store.sandbox {
-      let st = store, ids = made.map(\.id)
-      DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { if st.route == nil { st.askPasswords = ids } }
-    }
     store.tourSaved()
     // App Store icons still downloading when 保存 was tapped: attach them to the new accounts when they land
     let late = made.compactMap { m in m.icon == nil ? storeFor[m.name.lowercased()].map { (m.id, $0) } : nil }

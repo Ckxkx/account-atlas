@@ -125,7 +125,6 @@ struct PasswordSection: View {
   @State private var has = false
   @State private var shown: String? = nil
   @State private var editing = false
-  @State private var draft = ""
   @State private var askDelete = false
   @State private var copied = 0
 
@@ -135,7 +134,7 @@ struct PasswordSection: View {
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 26).padding(.bottom, 8)
       Group {
         if !has {
-          Button { draft = ""; editing = true } label: {
+          Button { editing = true } label: {
             HStack(spacing: 10) {
               Image(systemName: "lock").font(.system(size: 16, weight: .medium))
               Text("添加密码").font(.system(size: 16, weight: .semibold))
@@ -152,7 +151,7 @@ struct PasswordSection: View {
             icon("doc.on.doc", "复制密码") {
               if let s = shown { copy(s) } else { Task { if let p = await PwKeychain.read(accountId, reason: "复制保存在本机的密码") { copy(p) } } }
             }
-            icon("pencil", "修改密码") { shown = nil; draft = ""; editing = true }
+            icon("pencil", "修改密码") { shown = nil; editing = true }
             icon("trash", "删除密码", destructive: true) { askDelete = true }
           }.padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
         }
@@ -163,14 +162,7 @@ struct PasswordSection: View {
         .font(.system(size: 12)).foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 6)
     }
-    .onAppear {
-      has = PwKeychain.has(accountId)
-      // 「存密码」 right after adding this entry: open the field straight away
-      if store.pwAutoEdit == accountId {
-        store.pwAutoEdit = nil
-        if !has { DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { draft = ""; editing = true } }
-      }
-    }
+    .onAppear { has = PwKeychain.has(accountId) }
     // hidden as soon as the app is no longer in front (before the app-switcher snapshot) or the sheet goes
     .onChange(of: phase) { _, p in if p != .active { shown = nil } }
     .onDisappear { shown = nil }
@@ -202,7 +194,6 @@ struct PasswordSection: View {
 /// 添加 / 修改密码: a small sheet (an alert can't hold a show / hide toggle). The text lives in this view only.
 struct PwEntrySheet: View {
   let title: String
-  var subtitle: String? = nil
   /// true = saved (the sheet closes)
   let onSave: (String) -> Bool
   @Environment(\.dismiss) private var dismiss
@@ -214,7 +205,6 @@ struct PwEntrySheet: View {
   var body: some View {
     NavigationStack {
       VStack(alignment: .leading, spacing: 8) {
-        if let subtitle { Text(subtitle).font(.system(size: 14)).foregroundStyle(.secondary).lineLimit(1) }
         HStack(spacing: 6) {
           Group {
             if visible { TextField("密码", text: $text) } else { SecureField("密码", text: $text) }
@@ -239,7 +229,7 @@ struct PwEntrySheet: View {
         ToolbarItem(placement: .confirmationAction) { Button("保存") { save() }.bold().disabled(text.isEmpty) }
       }
     }
-    .presentationDetents([.height(subtitle == nil ? 210 : 236)])
+    .presentationDetents([.height(210)])
     .presentationDragIndicator(.visible)
     .onAppear { DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { focus = true } }
     // shown text is hidden again before the app-switcher snapshot
@@ -253,57 +243,3 @@ struct PwEntrySheet: View {
     if onSave(p) { text = ""; dismiss() }
   }
 }
-
-/// 存密码 for several entries added at once: the new entries in a short list, each with 添加密码.
-struct PwBatchSheet: View {
-  @Environment(Store.self) var store
-  @Environment(\.dismiss) private var dismiss
-  let ids: [String]
-  @State private var saved = Set<String>()
-  @State private var editing: String? = nil
-
-  var body: some View {
-    let list = ids.compactMap { store.account($0) }
-    NavigationStack {
-      ScrollView {
-        VStack(spacing: 8) {
-          ForEach(list) { a in
-            let done = saved.contains(a.id)
-            Button { if !done { editing = a.id } } label: {
-              HStack(spacing: 12) {
-                AppIcon(name: a.name, domain: a.domain, icon: a.icon, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                  Text(a.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-                  if let h = a.handle { Text(store.handleText(h)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1) }
-                }
-                Spacer(minLength: 6)
-                if done { Label("已保存", systemImage: "checkmark.circle.fill").font(.system(size: 14, weight: .semibold)).foregroundStyle(.green) }
-                else { Label("添加密码", systemImage: "lock").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor) }
-              }
-              .padding(.horizontal, 12).padding(.vertical, 10)
-              .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
-              .contentShape(Rectangle())
-            }.buttonStyle(PressStyle(scale: 0.98)).disabled(done)
-          }
-          Text("密码存在这台设备的钥匙串里，开着加密同步时会加密同步到你的其他设备，不备份。不想存的可以跳过。").font(.system(size: 12)).foregroundStyle(.tertiary)
-            .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 4).padding(.top, 4)
-        }.padding(.horizontal, 16).padding(.top, 8)
-      }
-      .navigationTitle("存密码").navigationBarTitleDisplayMode(.inline)
-      .toolbar { ToolbarItem(placement: .confirmationAction) { Button("完成") { dismiss() }.bold() } }
-    }
-    .onAppear { saved = Set(ids.filter { PwKeychain.has($0) }) }
-    .sheet(item: Binding(get: { editing.map(PwTarget.init) }, set: { editing = $0?.id })) { t in
-      PwEntrySheet(title: "添加密码", subtitle: store.account(t.id)?.name) { p in
-        if let e = PwKeychain.save(t.id, p) { store.show(e); return false }
-        saved.insert(t.id); store.show("已保存密码")
-        // walk on to the next entry without a password
-        let next = list.first { !saved.contains($0.id) && $0.id != t.id }?.id
-        if let next { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { editing = next } }
-        return true
-      }
-    }
-  }
-}
-
-private struct PwTarget: Identifiable { let id: String }

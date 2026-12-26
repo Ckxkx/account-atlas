@@ -203,17 +203,14 @@ fun SitesScreen() {
   }
 }
 
-/** one line inside a group container: icon, name and account name, which identities it uses */
+/** One row in a group, with the chosen title and linked identities. */
 @Composable
 private fun SiteLine(a: Account, meta: String?) {
   Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
     AppIcon(a, 36.dp)
     Spacer(Modifier.width(12.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        T(a.name, 16f, FontWeight.SemiBold, lines = 1, modifier = Modifier.weight(1f, fill = false))
-        a.handle?.let { Spacer(Modifier.width(6.dp)); T(Store.handleText(it), 13f, color = pal.secondary, lines = 1) }
-      }
+      T(Store.accountTitle(a), 16f, FontWeight.SemiBold, lines = 1)
       IdentityCaps(a.identityIds)
     }
     Spacer(Modifier.width(4.dp))

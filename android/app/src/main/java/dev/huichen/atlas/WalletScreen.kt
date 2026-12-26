@@ -261,7 +261,7 @@ private fun GridBody(modifier: Modifier) {
       val tiles: List<@Composable () -> Unit> = shown.map { a -> @Composable {
         Column(Modifier.press(0.9f) { Store.push(Route.AccountR(a.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {
           AppIcon(a, 58.dp, Modifier.shadow(8.dp, squircle(58.dp), ambientColor = brandColor(a.name, a.domain), spotColor = brandColor(a.name, a.domain)))
-          T(a.handle?.let { Store.handleText(it) } ?: a.name, 12f, lines = 1, modifier = Modifier.padding(top = 6.dp))
+          T(Store.accountTitle(a), 12f, lines = 1, modifier = Modifier.padding(top = 6.dp))
         }
       } } + (if (i != null && (more > 0 || list.size < 8)) listOf(@Composable {   // a full second row has no room for 添加 (the header has one)
         Column(Modifier.press(0.9f) { if (more > 0) Store.push(Route.IdentityR(i.id)) else Store.push(Route.Picker(i.id)) }, horizontalAlignment = Alignment.CenterHorizontally) {

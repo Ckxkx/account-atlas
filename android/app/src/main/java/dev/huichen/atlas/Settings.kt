@@ -838,10 +838,10 @@ fun PlainField(value: String, onChange: (String) -> Unit, hint: String, keyboard
 }
 
 @Composable
-fun SecretField(value: String, onChange: (String) -> Unit, hint: String) {
+fun SecretField(value: String, onChange: (String) -> Unit, hint: String, enabled: Boolean = true) {
   Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
     if (value.isEmpty()) T(hint, 17f, color = pal.tertiary, lines = 1)
-    androidx.compose.foundation.text.BasicTextField(value, onChange, Modifier.fillMaxWidth(), singleLine = true,
+    androidx.compose.foundation.text.BasicTextField(value, onChange, Modifier.fillMaxWidth(), enabled = enabled, singleLine = true,
       textStyle = androidx.compose.ui.text.TextStyle(color = pal.primary, fontSize = androidx.compose.ui.unit.TextUnit(17f, androidx.compose.ui.unit.TextUnitType.Sp)),
       cursorBrush = androidx.compose.ui.graphics.SolidColor(pal.accent), visualTransformation = PasswordVisualTransformation(),
       keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false))

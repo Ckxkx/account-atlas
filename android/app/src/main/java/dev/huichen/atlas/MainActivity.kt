@@ -206,24 +206,6 @@ fun AtlasRoot(startTab: Int) {
             confirmButton = { androidx.compose.material3.TextButton({ Store.mergeDuplicates() }) { Text("合并") } },
             dismissButton = { androidx.compose.material3.TextButton({ Store.declineMerge() }) { Text("暂不") } })
         }
-        Store.askPassword?.let { id ->
-          if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
-            GlassAlertDialog(onDismissRequest = { Store.askPassword = null },
-              title = { Text("要存这个账号的密码吗？") },
-              text = { Text("密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。") },
-              confirmButton = { androidx.compose.material3.TextButton({ Store.askPassword = null; Store.pwAutoEdit = id; Store.push(Route.AccountR(id)) }) { Text("存密码") } },
-              dismissButton = { androidx.compose.material3.TextButton({ Store.askPassword = null }) { Text("跳过") } })
-          }
-        }
-        Store.askPasswords?.let { ids ->
-          if (Store.routes.lastOrNull()?.route !is Route.Picker && !Tour.on && !AppLock.blocking && !Splash.on) {
-            GlassAlertDialog(onDismissRequest = { Store.askPasswords = null },
-              title = { Text("要存这 ${ids.size} 个账号的密码吗？") },
-              text = { Text("在一个列表里逐个填写。密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。") },
-              confirmButton = { androidx.compose.material3.TextButton({ Store.askPasswords = null; Store.push(Route.PwBatch(ids)) }) { Text("存密码") } },
-              dismissButton = { androidx.compose.material3.TextButton({ Store.askPasswords = null }) { Text("跳过") } })
-          }
-        }
         // 检查更新: waits while the lock screen / 操作演示 is up
         UpdateDialog()
         if (!AppLock.blocking && !Splash.on) CrashLogDialog()
@@ -461,7 +443,6 @@ fun SheetHost(r: Route) {
     Route.Profile -> ProfileEditor()
     Route.Share -> ShareSheet()
     Route.Categories -> CategoriesPage(null)
-    is Route.PwBatch -> PwBatchSheet(r.ids)
   }
 }
 

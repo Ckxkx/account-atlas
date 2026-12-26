@@ -462,10 +462,7 @@ fun ReelRow(a: Account, meta: String? = null, onLongClick: (() -> Unit)? = null,
     AppIcon(a, 44.dp)
     Spacer(Modifier.width(12.dp))
     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-      Row(verticalAlignment = Alignment.CenterVertically) {
-        T(a.name, 16f, FontWeight.SemiBold, lines = 1, modifier = Modifier.weight(1f, fill = false))
-        a.handle?.let { Spacer(Modifier.width(6.dp)); T(Store.handleText(it), 13f, color = pal.secondary, lines = 1) }
-      }
+      T(Store.accountTitle(a), 16f, FontWeight.SemiBold, lines = 1)
       IdentityCaps(a.identityIds)
     }
     Spacer(Modifier.width(4.dp))

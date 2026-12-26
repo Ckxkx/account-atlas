@@ -6,6 +6,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -36,6 +37,17 @@ class AccountExtraTest {
     val a = acc("""{"id":"a6","name":"X","domain":"x.com","category":"工具","identityIds":["i"],"notes":"n","handle":"h","createdAt":1,"updatedAt":2,"demo":true}""")
     assertTrue(a.extra.isEmpty())
     assertFalse(out(a).containsKey("extra"))
+  }
+
+  @Test fun accountTitlePreferenceDefaultsToAppNameAndRoundTrips() {
+    val old = acc("""{"id":"a7","name":"App","handle":"alice"}""")
+    assertNull(old.titleUsername)
+    assertFalse(out(old).containsKey("showUsername"))
+    val named = old.copy(showUsername = true)
+    assertEquals(JsonPrimitive(true), out(named)["showUsername"])
+    assertEquals("alice", acc(out(named).toString()).titleUsername)
+    assertNull(named.copy(handle = " ").titleUsername)
+    assertNull(acc("""{"id":"a7","name":"App","handle":"alice","showUsername":"unknown"}""").titleUsername)
   }
 
   @Test fun accountJsonHasNoPasswordKey() {

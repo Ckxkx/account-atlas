@@ -173,8 +173,9 @@ fun AccountDetail(id: String) {
     Box(Modifier.fillMaxWidth().height(360.dp).fadeDown().blur(90.dp).graphicsLayer { alpha = 0.45f }.background(Brush.verticalGradient(listOf(b, b.copy(alpha = 0.3f), Color.Transparent))))
   }) {
     AppIcon(a, 96.dp, Modifier.padding(top = 10.dp).shadow(24.dp, squircle(96.dp), ambientColor = b, spotColor = b))
-    T(a.name, 26f, FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
-    a.handle?.let { T(Store.handleText(it), 15f, color = pal.secondary, modifier = Modifier.padding(top = 2.dp)) }
+    T(Store.accountTitle(a), 26f, FontWeight.Bold, modifier = Modifier.padding(top = 14.dp))
+    val subtitle = if (a.titleUsername == null) a.handle?.let(Store::handleText) else a.name
+    subtitle?.let { T(it, 15f, color = pal.secondary, modifier = Modifier.padding(top = 2.dp)) }
     Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
       Tag(a.category)
       // the website opens from its domain chip

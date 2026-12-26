@@ -616,10 +616,7 @@ struct ReelRow: View {
     HStack(spacing: 12) {
       AppIcon(name: a.name, domain: a.domain, icon: a.icon, size: 44)
       VStack(alignment: .leading, spacing: 4) {
-        HStack(spacing: 6) {
-          Text(a.name).font(.system(size: 16, weight: .semibold)).lineLimit(1)
-          if let h = a.handle { Text(store.handleText(h)).font(.system(size: 13)).foregroundStyle(.secondary).lineLimit(1) }
-        }
+        Text(store.accountTitle(a)).font(.system(size: 16, weight: .semibold)).lineLimit(1)
         IdentityCaps(ids: a.identityIds)
       }
       Spacer(minLength: 4)

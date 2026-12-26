@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Delete
 import androidx.compose.material.icons.outlined.Edit
@@ -62,8 +61,10 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.coroutines.resume
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /*
  * 密码: an optional password per website / App, kept in this device's Keystore.
@@ -85,7 +86,8 @@ import kotlinx.coroutines.launch
 /** where the sealed blobs live (SharedPreferences in the app, a map in tests) */
 interface PwBlobs {
   fun get(id: String): String?
-  fun put(id: String, v: String)
+  fun put(id: String, v: String): Boolean = putAll(mapOf(id to v))
+  fun putAll(values: Map<String, String>): Boolean
   fun remove(id: String)
   fun clear()
   fun ids(): Set<String>
@@ -140,7 +142,9 @@ class SecretClip(private val port: ClipPort, val ttlMs: Long = 30_000) {
 private class PrefsBlobs(ctx: Context) : PwBlobs {
   private val p = ctx.getSharedPreferences(PwVault.FILE, Context.MODE_PRIVATE)
   override fun get(id: String) = p.getString(id, null)
-  override fun put(id: String, v: String) { p.edit().putString(id, v).commit() }
+  override fun putAll(values: Map<String, String>): Boolean = p.edit().apply {
+    for ((id, blob) in values) putString(id, blob)
+  }.commit()
   override fun remove(id: String) { p.edit().remove(id).commit() }
   override fun clear() { p.edit().clear().commit() }
   override fun ids(): Set<String> = p.all.keys.toSet()
@@ -258,16 +262,52 @@ object PwVault {
   }
 
   /** authenticates, then runs [use] with a cipher the Keystore accepts. Per use on API 30+ (CryptoObject). */
-  private fun withCipher(act: FragmentActivity, title: String, mode: Int, iv: ByteArray?, use: (Cipher) -> Unit) {
-    if (!available(act)) { Store.show("请先在系统设置中设置锁屏密码"); return }
+  private fun withCipher(act: FragmentActivity, title: String, mode: Int, iv: ByteArray?, onFailure: () -> Unit = {}, use: (Cipher) -> Unit) {
+    if (!available(act)) { Store.show("请先在系统设置中设置锁屏密码"); onFailure(); return }
     if (perUse) {
-      val c = cipher(mode, iv) ?: return
+      val c = cipher(mode, iv) ?: return onFailure()
       AppLock.authenticateWith(act, title, BiometricPrompt.CryptoObject(c), authenticators) { r ->
-        r?.cryptoObject?.cipher?.let(use)
+        val authorized = r?.cryptoObject?.cipher
+        if (authorized != null) use(authorized) else onFailure()
       }
     } else {
-      AppLock.authenticateWith(act, title, null, authenticators) { r -> if (r != null) cipher(mode, iv)?.let(use) }
+      AppLock.authenticateWith(act, title, null, authenticators) { r ->
+        val authorized = r?.let { cipher(mode, iv) }
+        if (authorized != null) use(authorized) else onFailure()
+      }
     }
+  }
+
+  private fun seal(c: Cipher, id: String, password: String): String {
+    c.updateAAD(id.toByteArray())
+    val ciphertext = c.doFinal(password.toByteArray())
+    return PwFormat.pack(c.iv, ciphertext)
+  }
+
+  /** Seals all new passwords before writing any of them. Each cipher uses the platform's normal authentication. */
+  suspend fun storeNew(act: FragmentActivity, passwords: Map<String, String>, canCommit: () -> Boolean): Boolean {
+    if (passwords.isEmpty()) return true
+    init(act)
+    val vault = blobs ?: return false
+    val sealed = mutableMapOf<String, String>()
+    for ((id, password) in passwords) {
+      if (!canCommit()) return false
+      val title = if (passwords.size == 1) "保存密码" else "保存密码（${sealed.size + 1}/${passwords.size}）"
+      val blob = suspendCancellableCoroutine<String?> { cont ->
+        withCipher(act, title, Cipher.ENCRYPT_MODE, null, onFailure = { if (cont.isActive) cont.resume(null) }) { c ->
+          if (cont.isActive) cont.resume(runCatching { seal(c, id, password) }.getOrNull())
+        }
+      } ?: return false
+      sealed[id] = blob
+    }
+    if (!canCommit()) return false
+    if (!runCatching { vault.putAll(sealed) }.getOrDefault(false)) {
+      // SharedPreferences may have applied the change in memory before detecting a disk failure.
+      sealed.keys.forEach { vault.remove(it) }
+      return false
+    }
+    version++
+    return true
   }
 
   /** seals and stores [pw] for account [id] (asks for authentication). done(true) once it is stored. */
@@ -275,12 +315,8 @@ object PwVault {
     init(act)
     // the key is made before the prompt, so a phone without a screen lock is told so up front
     if (runCatching { key() }.isFailure) { Store.show("请先在系统设置中设置锁屏密码"); done(false); return }
-    withCipher(act, "保存密码", Cipher.ENCRYPT_MODE, null) { c ->
-      val ok = runCatching {
-        c.updateAAD(id.toByteArray())
-        val ct = c.doFinal(pw.toByteArray())
-        blobs?.put(id, PwFormat.pack(c.iv, ct))
-      }.isSuccess
+    withCipher(act, "保存密码", Cipher.ENCRYPT_MODE, null, onFailure = { done(false) }) { c ->
+      val ok = runCatching { blobs?.put(id, seal(c, id, pw)) == true }.getOrDefault(false)
       if (ok) PwSync.noteSaved(id, pw)
       version++
       if (!ok) Store.show("保存失败")
@@ -334,8 +370,6 @@ fun PasswordSection(accountId: String) {
   // hidden again as soon as the app leaves the front (also before the app-switcher thumbnail)
   LaunchedEffect(AppLock.resumed) { if (!AppLock.resumed) shown = null }
   LaunchedEffect(has) { if (!has) shown = null }
-  // 「存密码」 right after adding this entry: open the field straight away
-  LaunchedEffect(accountId) { if (Store.pwAutoEdit == accountId) { Store.pwAutoEdit = null; if (!has) editing = true } }
   // no screenshots / screen recording / app-switcher picture while it is on screen
   val secure = shown != null
   DisposableEffect(secure, act) {
@@ -404,52 +438,4 @@ private fun PasswordDialog(replacing: Boolean, onDismiss: () -> Unit, onSave: (S
     },
     confirmButton = { TextButton({ if (text.isNotEmpty()) onSave(text) }, enabled = text.isNotEmpty()) { Text("保存") } },
     dismissButton = { TextButton(onDismiss) { Text("取消") } })
-}
-
-/** 存密码 for several entries added at once: the new entries in a short list, each with 添加密码; saving one moves on to the next. */
-@Composable
-fun PwBatchSheet(ids: List<String>) {
-  val ctx = LocalContext.current
-  val act = ctx.fragmentActivity()
-  val list = ids.mapNotNull { Store.account(it) }
-  val saved = remember(PwVault.version) { PwVault.init(ctx); ids.filter { PwVault.has(it) }.toSet() }
-  var editing by remember { mutableStateOf<String?>(null) }
-  SheetScroll {
-    T("存密码", 22f, FontWeight.Bold, modifier = Modifier.padding(top = 6.dp, bottom = 12.dp))
-    list.forEach { a ->
-      val done = a.id in saved
-      Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp).fillMaxWidth().press(0.98f, enabled = !done) { editing = a.id }
-        .glass(RoundedCornerShape(18.dp)).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-        AppIcon(a, 40.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-          T(a.name, 16f, FontWeight.SemiBold, lines = 1)
-          a.handle?.let { T(Store.handleText(it), 13f, color = pal.secondary, lines = 1) }
-        }
-        if (done) {
-          Icon(Icons.Filled.Check, null, Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color(0xFF30D158))
-          Spacer(Modifier.width(4.dp)); T("已保存", 14f, FontWeight.SemiBold, androidx.compose.ui.graphics.Color(0xFF30D158))
-        } else {
-          Icon(Icons.Outlined.Lock, null, Modifier.size(18.dp), tint = pal.accent)
-          Spacer(Modifier.width(4.dp)); T("添加密码", 14f, FontWeight.SemiBold, pal.accent)
-        }
-      }
-    }
-    T("密码存在这台设备上，开着加密同步时会加密同步到你的其他设备，不备份。不想存的可以跳过。", 12f, color = pal.tertiary,
-      modifier = Modifier.fillMaxWidth().padding(horizontal = 32.dp).padding(top = 8.dp))
-    Row(Modifier.padding(top = 18.dp).press { Store.pop() }.glass(RoundedCornerShape(50)).padding(horizontal = 22.dp, vertical = 10.dp)) {
-      T("完成", 15f, FontWeight.SemiBold, pal.accent)
-    }
-  }
-  val cur = editing
-  if (cur != null && !AppLock.blocking) PasswordDialog(false, { editing = null }) { pw ->
-    act?.let {
-      PwVault.save(it, cur, pw) { ok ->
-        if (!ok) return@save
-        Store.show("已保存密码")
-        // walk on to the next entry without a password
-        editing = list.firstOrNull { x -> x.id != cur && x.id !in saved && !PwVault.has(x.id) }?.id
-      }
-    }
-  }
 }
