@@ -25,7 +25,7 @@ struct IdentityDetail: View {
             if !i.notes.isEmpty {
               section("备注")
               Text(i.notes).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
+                .surface(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
             }
             // 2.8: an email (or 微信 / QQ / Facebook) card can keep its own password, on this device only
             if i.type == "email" || i.isLogin { PasswordSection(accountId: PwKeychain.identityKey(i.id)) }
@@ -38,7 +38,7 @@ struct IdentityDetail: View {
               Button { store.route = .picker(i.id) } label: {
                 Label("添加网站或 App", systemImage: "plus").font(.system(size: 16, weight: .semibold))
                   .frame(maxWidth: .infinity).frame(height: 52)
-                  .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                  .surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
               }.buttonStyle(PressStyle(scale: 0.98))
             }.padding(.horizontal, 20)
             viaSites(i, direct: accs)
@@ -91,7 +91,7 @@ struct IdentityDetail: View {
         Button { store.route = .newBound(i.id) } label: {
           Label("添加绑定的 QQ / 微信 / Facebook / 支付宝", systemImage: "plus").font(.system(size: 15, weight: .semibold))
             .frame(maxWidth: .infinity).frame(height: 48)
-            .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
         }.buttonStyle(PressStyle(scale: 0.98))
       }.padding(.horizontal, 20)
     }
@@ -124,7 +124,7 @@ struct IdentityDetail: View {
       Spacer()
       Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
     }
-    .padding(12).liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+    .padding(12).surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
     .foregroundStyle(.primary)
   }
 
@@ -140,7 +140,7 @@ struct IdentityDetail: View {
       }
       .foregroundStyle(role == .destructive ? Color.red : Color.primary)
       .frame(maxWidth: .infinity).frame(height: 66)
-      .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }.buttonStyle(PressStyle())
   }
 }
@@ -172,7 +172,7 @@ struct AccountDetail: View {
                 Button { if let u = URL(string: "https://" + d) { openURL(u) } } label: {
                   HStack(spacing: 3) { Text(d); Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .bold)) }
                     .font(.system(size: 12, weight: .medium)).foregroundStyle(Color.accentColor)
-                    .padding(.horizontal, 9).padding(.vertical, 4).liquidPanel(Capsule())
+                    .padding(.horizontal, 9).padding(.vertical, 4).surface(Capsule())
                 }.buttonStyle(PressStyle(scale: 0.94)).accessibilityLabel("打开网站 " + d)
               }
             }.padding(.top, 10)
@@ -201,7 +201,7 @@ struct AccountDetail: View {
                     Spacer()
                     Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(.tertiary)
                   }
-                  .padding(12).liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                  .padding(12).surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }.buttonStyle(PressStyle(scale: 0.98)).foregroundStyle(.primary)
               }
             }.padding(.horizontal, 20)
@@ -211,7 +211,7 @@ struct AccountDetail: View {
               Text("备注").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 26).padding(.bottom, 8)
               Text(a.notes).frame(maxWidth: .infinity, alignment: .leading).padding(14)
-                .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
+                .surface(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
             }
             Text("添加于 " + Date(timeIntervalSince1970: a.createdAt / 1000).formatted(date: .long, time: .omitted))
               .font(.system(size: 12)).foregroundStyle(.tertiary).padding(.top, 24).padding(.bottom, 30)
@@ -235,7 +235,7 @@ struct AccountDetail: View {
     }
   }
   func tag(_ s: String) -> some View {
-    Text(s).font(.system(size: 12, weight: .medium)).padding(.horizontal, 9).padding(.vertical, 4).liquidPanel(Capsule())
+    Text(s).font(.system(size: 12, weight: .medium)).padding(.horizontal, 9).padding(.vertical, 4).surface(Capsule())
   }
   func act(_ t: String, _ icon: String, disabled: Bool = false, destructive: Bool = false, sub: String? = nil, _ fn: @escaping () -> Void) -> some View {
     Button(action: fn) {
@@ -246,7 +246,7 @@ struct AccountDetail: View {
       }
       .foregroundStyle(destructive ? Color.red : Color.primary)
       .frame(maxWidth: .infinity).frame(height: 66)
-      .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+      .surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
     }.buttonStyle(PressStyle()).disabled(disabled).opacity(disabled ? 0.35 : 1)
   }
 }

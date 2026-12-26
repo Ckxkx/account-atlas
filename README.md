@@ -14,7 +14,7 @@
   <img src="docs/theme.gif" width="30%">
 </p>
 
-> **开源**：完整源码和提交历史都在本仓库，欢迎[提 Issue](https://github.com/Ckxkx/account-atlas/issues)和 Pull Request。项目自己的 Logo 和图标不在开放范围内，具体见[许可](#许可)。
+> **源码公开**：完整源码和提交历史都在本仓库，欢迎[提 Issue](https://github.com/Ckxkx/account-atlas/issues)和 Pull Request。可以免费使用、修改和分享，但禁止商用和上架应用商店，具体见[许可](#许可)。
 > 官方安装包只从本仓库 [Releases](https://github.com/Ckxkx/account-atlas/releases/latest) 和 [huichen.dev](https://huichen.dev/) 发布。App 永久免费，任何收费渠道都不是官方的。
 
 ## 它能做什么
@@ -88,10 +88,12 @@ GitHub 下载慢的话，可以从 huichen.dev/downloads 下载：[Atlas.apk](ht
 </a>
 
 ## 许可
-代码采用 [GPL-3.0](LICENSE)，版权所有 © 2026 Ckxkx（阿chen）。
-- ✅ 可以：使用、修改、二次创作、再分发，包括商用
-- ⚠️ 条件：分发修改版或衍生作品时，必须同样以 GPL-3.0 开源、公开完整源码，并保留版权和许可声明
-- ❌ 例外：项目自己的 Logo 和应用图标（`logo.svg`、`icon.png`、`icon-512.png`、安卓 `android/icon-src/` 里的图标源文件及生成的启动图标、iOS `AppIcon`）不在 GPL 范围内，保留所有权利。二次创作请换成你自己的 Logo 和图标
+采用[《账号星图 Atlas 非商业许可协议 1.0》](LICENSE)，版权所有 © 2026 Ckxkx（阿chen）。
+- ✅ 可以：下载使用、学习、修改、二次创作，并免费分享源码或安装包（GitHub、个人网站、网盘等）
+- ⚠️ 条件：分享改版时必须同样采用本协议、公开完整源码、注明改动，保留版权和许可声明，并换成你自己的 Logo 和图标
+- ❌ 禁止：任何商用（收费、内购、广告、打包进付费产品或服务等），以及上架任何应用商店（App Store、Google Play、各安卓商店等，免费也不行）
+- ❌ 例外：项目自己的 Logo 和应用图标（`logo.svg`、`icon.png`、`icon-512.png`、安卓 `android/icon-src/` 里的图标源文件及生成的启动图标、iOS `AppIcon`）不在许可范围内，保留所有权利
 - `icons/` 下的第三方网站、App 图标归各自所有者
+- 提交 PR 即表示同意你的贡献按本协议授权，并允许作者以其他条款使用
 
-详见 [NOTICE](NOTICE.md)。之前发布的版本沿用发布时附带的许可。
+需要商用或上架授权请[联系作者](https://github.com/Ckxkx/account-atlas/issues)。详见 [NOTICE](NOTICE.md)。v3.0.1 及更早的版本仍适用发布时附带的 GPL-3.0。

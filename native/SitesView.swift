@@ -1,14 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// Selected filter chip: solid accent. The rest are a flat glass tint (no live Liquid Glass, see below).
-struct ChipChrome: ViewModifier {
-  let on: Bool
-  @ViewBuilder func body(content: Content) -> some View {
-    // No live glassEffect here: on iOS 26 the unselected chips re-materialised a few hundred ms after
-    // every switch back to this tab and flashed as grey / white blobs. A flat tint never does.
-    if on { content.background(Color.accentColor, in: Capsule()) }
-    else { content.background(.glass, in: Capsule()).overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.5)) }
+extension View {
+  /// Filter chip fill. The chosen chip is solid accent; the others get the flat tint with a hairline.
+  /// Deliberately not live glassEffect: on iOS 26 live-glass chips popped in late as grey/white
+  /// blobs every time this tab came back.
+  func filterChip(selected: Bool) -> some View {
+    background {
+      if selected {
+        Capsule().fill(Color.accentColor)
+      } else {
+        Capsule().fill(.glass).overlay { Capsule().stroke(Color.primary.opacity(0.08), lineWidth: 0.5) }
+      }
+    }
   }
 }
 
@@ -172,7 +176,7 @@ struct SitesView: View {
               .font(.system(size: 14, weight: .semibold))
               .padding(.horizontal, 13).frame(height: 32)
               .foregroundStyle(cat == c ? Color.white : Color.primary)
-              .modifier(ChipChrome(on: cat == c))
+              .filterChip(selected: cat == c)
           }.buttonStyle(PressStyle(scale: 0.94))
         }
       }.padding(.horizontal, 16)

@@ -158,7 +158,7 @@ struct PasswordSection: View {
         }
       }
       .frame(maxWidth: .infinity, alignment: .leading)
-      .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
+      .surface(RoundedRectangle(cornerRadius: 16, style: .continuous)).padding(.horizontal, 20)
       Text("存本机钥匙串，用\(AppLock.biometryName == "锁屏密码" ? "" : AppLock.biometryName + "/")锁屏密码解锁查看；开着加密同步时会端到端加密同步到其他设备")
         .font(.system(size: 12)).foregroundStyle(.tertiary)
         .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 36).padding(.top, 6)
@@ -228,7 +228,7 @@ struct PwEntrySheet: View {
           }.buttonStyle(PressStyle(scale: 0.9)).accessibilityLabel(visible ? "隐藏密码" : "显示密码")
         }
         .padding(.leading, 14).padding(.trailing, 6).padding(.vertical, 6)
-        .liquidPanel(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .surface(RoundedRectangle(cornerRadius: 16, style: .continuous))
         Text("存在这台设备的钥匙串里，开着加密同步时会加密同步到你的其他设备，不备份。").font(.system(size: 12)).foregroundStyle(.tertiary).padding(.horizontal, 4)
         Spacer(minLength: 0)
       }
@@ -281,7 +281,7 @@ struct PwBatchSheet: View {
                 else { Label("添加密码", systemImage: "lock").font(.system(size: 14, weight: .semibold)).foregroundStyle(Color.accentColor) }
               }
               .padding(.horizontal, 12).padding(.vertical, 10)
-              .liquidPanel(RoundedRectangle(cornerRadius: 18, style: .continuous))
+              .surface(RoundedRectangle(cornerRadius: 18, style: .continuous))
               .contentShape(Rectangle())
             }.buttonStyle(PressStyle(scale: 0.98)).disabled(done)
           }
