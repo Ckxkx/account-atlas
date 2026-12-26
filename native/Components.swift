@@ -74,29 +74,31 @@ struct GlassStyle: ShapeStyle {
 }
 extension ShapeStyle where Self == GlassStyle { static var glass: GlassStyle { GlassStyle() } }
 
-/// iOS 26 Liquid Glass: real refraction, specular rim and adaptive tinting, rendered by the
-/// render server. On iOS 17 and 18 (the releases before 26) the flat tint above stands in for it.
-/// Only put this on chrome and one-off surfaces — a live glass layer on every row of a long
-/// scroll view is a lot of backdrop sampling for something the eye won't see over a soft gradient.
-///
-/// 2.8.1: live glass only where a caller asks for it (`live: true`, the toast). With ~40 glass mini cards on
-/// 关系图 plus the wallet panels, iOS 27 betas flashed glass black/white when switching tabs, dimmed the screen
-/// and finally took the render server down (screen went off). Content panels now use the flat tint.
-struct LiquidPanel<S: Shape>: ViewModifier {
-  let shape: S
-  var interactive = false
-  var live = false
-  @ViewBuilder func body(content: Content) -> some View {
-    if #available(iOS 26.0, *), live {
-      content.glassEffect(interactive ? .regular.interactive() : .regular, in: shape)
-    } else {
-      content.background(.glass, in: shape)
+/// Background for cards, panels and tiles.
+/// By default it is the flat `.glass` tint above. Pass `live: true` to get the system Liquid Glass
+/// material on iOS 26 and later; `touch: true` also lets that glass react to presses.
+/// Keep live glass rare: in 2.8.1 a screen full of live glass panels (关系图 mini cards + wallet)
+/// flickered black/white on tab switches and brought the render server down on iOS 27 betas,
+/// so today only the toast asks for it.
+private struct SurfaceBackground<Outline: Shape>: ViewModifier {
+  let outline: Outline
+  let live: Bool
+  let touch: Bool
+
+  func body(content: Content) -> some View {
+    Group {
+      if live, #available(iOS 26.0, *) {
+        content.glassEffect(touch ? Glass.regular.interactive() : Glass.regular, in: outline)
+      } else {
+        content.background(outline.fill(.glass))
+      }
     }
   }
 }
+
 extension View {
-  func liquidPanel<S: Shape>(_ shape: S, interactive: Bool = false, live: Bool = false) -> some View {
-    modifier(LiquidPanel(shape: shape, interactive: interactive, live: live))
+  func surface<Outline: Shape>(_ outline: Outline, live: Bool = false, touch: Bool = false) -> some View {
+    modifier(SurfaceBackground(outline: outline, live: live, touch: touch))
   }
 }
 

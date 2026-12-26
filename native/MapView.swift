@@ -324,7 +324,7 @@ struct MapAppFace: View, Equatable {
       Spacer(minLength: 0)
     }
     .padding(.horizontal, 8).frame(width: width, height: height)
-    .liquidPanel(RoundedRectangle(cornerRadius: 14, style: .continuous))
+    .surface(RoundedRectangle(cornerRadius: 14, style: .continuous))
   }
 }
 

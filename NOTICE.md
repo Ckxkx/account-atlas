@@ -2,21 +2,21 @@
 
 Copyright (C) 2026 Ckxkx (阿chen) — https://github.com/Ckxkx/account-atlas
 
-## Code and other content: GPL-3.0 / 代码及其他内容
+## Code and other content: Non-Commercial License / 代码及其他内容：非商业许可
 
-This program is free software: you can redistribute it and/or modify it under
-the terms of the GNU General Public License as published by the Free Software
-Foundation, version 3 of the License (see [LICENSE](LICENSE)). It is
-distributed WITHOUT ANY WARRANTY; without even the implied warranty of
-MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.
+The code and other content are licensed under the Account Atlas Non-Commercial
+License 1.0 (see [LICENSE](LICENSE)): free to use, modify and share for
+non-commercial purposes; no commercial use and no app-store publishing, even
+for free. Provided WITHOUT ANY WARRANTY.
 
-本项目代码及其他内容采用 GNU GPL v3.0：可以使用、修改、二次创作和再分发（包括商用），
-但分发修改版或衍生作品时，必须同样以 GPL-3.0 开源并提供完整源码，保留版权和许可声明。
+本项目代码及其他内容采用《账号星图 Atlas 非商业许可协议 1.0》（见 [LICENSE](LICENSE)）：
+可以免费下载使用、修改和分享改版（须同协议、公开源码），但禁止任何商业用途，
+禁止上架任何应用商店（免费也不行）。
 
-## BRAND ASSETS — not covered by GPL, all rights reserved / 品牌素材：不在 GPL 范围内，保留所有权利
+## BRAND ASSETS — not covered by the license, all rights reserved / 品牌素材：不在许可范围内，保留所有权利
 
-The project's own logo and app icons are **not** licensed under GPL-3.0 or any
-other open-source license. Copyright (C) 2026 Ckxkx (阿chen). All rights reserved.
+The project's own logo and app icons are **not** licensed under the project license or any
+other license. Copyright (C) 2026 Ckxkx (阿chen). All rights reserved.
 They may not be used, in original or modified form, in forks, derivatives or
 redistributed builds:
 
@@ -56,5 +56,6 @@ iOS 和安卓 App 原样打包这些文件（安卓在构建时复制到 `assets
 
 ## Earlier releases / 早期版本
 
-Earlier releases keep the license they shipped with.
-之前发布的版本沿用发布时附带的许可。
+v3.0.1 and all earlier releases (and their source code) remain under the
+GNU GPL v3.0 they shipped with. The non-commercial license applies to later commits and releases.
+v3.0.1 及更早已发布的版本（含源代码）继续适用发布时附带的 GPL-3.0；之后的提交和版本适用非商业许可。

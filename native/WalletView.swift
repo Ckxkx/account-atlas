@@ -124,58 +124,52 @@ struct TopButtons: ToolbarContent {
 struct KindSwitch: View {
   @Environment(Store.self) var store
   @Namespace private var ns
-  var body: some View {
-    // iOS 26: a glass track with a plain tinted thumb. 2.8.1: the old interactive glass thumb, nested in the
-    // glass track inside a GlassEffectContainer and moved with matchedGeometryEffect, made the system glass
-    // renderer loop and crash (flicker, black screen) on iOS 27 betas when switching 邮箱 / 手机号.
-    // 2.8.1: no live glass on the track either (see LiquidPanel)
-    bar(glass: false)
-  }
 
-  func bar(glass: Bool) -> some View {
+  // 2.8.1: no live Liquid Glass anywhere in this control. A glass track with a moving glass thumb made the
+  // system glass renderer loop and crash (flicker, black screen) on iOS 27 betas when switching 邮箱 / 手机号.
+  var body: some View {
     HStack(spacing: 0) {
       ForEach([("email", "邮箱", "envelope"), ("phone", "手机号", "simcard"), ("login", loginGroupName(store.data).replacingOccurrences(of: " ", with: ""), "bubble.left.and.bubble.right")], id: \.0) { t in
         let k = t.0, name = t.1, icon = t.2
-        let on = store.kind == k
-        Button {
-          withAnimation(Motion.smooth) { store.setKind(k) }
-        } label: {
-          HStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 14, weight: .semibold))
-            Text(name).font(.system(size: 15, weight: .semibold)).lineLimit(1)
-            Text("\(k == "phone" ? store.index.phones.count : k == "login" ? store.index.logins.count : store.index.emails.count)").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
-          }
-          .frame(maxWidth: .infinity).frame(height: 36)
-          .foregroundStyle(on ? .primary : .secondary)
-          .background { if on { thumb(glass: glass) } }
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        segment(kind: k, title: name, symbol: icon)
       }
     }
     .padding(3)
-    .modifier(KindSwitchChrome(glass: glass))
+    .background(Capsule().fill(.glass))
     .sensoryFeedback(.selection, trigger: store.kind)
   }
 
-  @ViewBuilder func thumb(glass: Bool) -> some View {
-    if #available(iOS 26.0, *), glass {
-      Capsule().fill(Color.white.opacity(0.42))
-        .overlay(Capsule().strokeBorder(Color.white.opacity(0.5), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.12), radius: 4, y: 1)
-        .matchedGeometryEffect(id: "thumb", in: ns)
-    } else {
-      Capsule().fill(.background.opacity(0.9)).shadow(color: .black.opacity(0.18), radius: 6, y: 2)
-        .matchedGeometryEffect(id: "thumb", in: ns)
+  private func count(_ k: String) -> Int {
+    switch k {
+    case "phone": return store.index.phones.count
+    case "login": return store.index.logins.count
+    default: return store.index.emails.count
     }
   }
-}
 
-private struct KindSwitchChrome: ViewModifier {
-  let glass: Bool
-  @ViewBuilder func body(content: Content) -> some View {
-    if #available(iOS 26.0, *), glass { content.glassEffect(.regular, in: Capsule()) }
-    else { content.background(.glass, in: Capsule()) }
+  private func segment(kind k: String, title: String, symbol: String) -> some View {
+    let selected = store.kind == k
+    return Button {
+      withAnimation(Motion.smooth) { store.setKind(k) }
+    } label: {
+      HStack(spacing: 6) {
+        Image(systemName: symbol).font(.system(size: 14, weight: .semibold))
+        Text(title).font(.system(size: 15, weight: .semibold)).lineLimit(1)
+        Text("\(count(k))").font(.system(size: 13, weight: .medium)).foregroundStyle(.secondary)
+      }
+      .frame(maxWidth: .infinity).frame(height: 36)
+      .foregroundStyle(selected ? .primary : .secondary)
+      .background {
+        if selected {
+          Capsule()
+            .fill(.background.opacity(0.9))
+            .shadow(color: .black.opacity(0.18), radius: 6, y: 2)
+            .matchedGeometryEffect(id: "thumb", in: ns)
+        }
+      }
+      .contentShape(Rectangle())
+    }
+    .buttonStyle(.plain)
   }
 }
 
@@ -191,7 +185,7 @@ struct AddCard: View {
       .foregroundStyle(.secondary)
       .frame(maxWidth: .infinity, maxHeight: .infinity)
       .aspectRatio(1.586, contentMode: .fit)
-      .liquidPanel(CardShape(sim: kind == "phone"))
+      .surface(CardShape(sim: kind == "phone"))
       .overlay(CardShape(sim: kind == "phone").stroke(style: StrokeStyle(lineWidth: 1.2, dash: [6, 5])).foregroundStyle(.secondary.opacity(0.5)))
     }
     .buttonStyle(PressStyle())
@@ -249,7 +243,7 @@ struct AppGrid: View {
           Button { store.route = .identity(i.id) } label: {
             VStack(spacing: 6) {
               Text("+\(more)").font(.system(size: 18, weight: .bold, design: .rounded)).frame(width: 58, height: 58)
-                .liquidPanel(RoundedRectangle(cornerRadius: 58 * 0.235, style: .continuous))
+                .surface(RoundedRectangle(cornerRadius: 58 * 0.235, style: .continuous))
               Text("全部").font(.system(size: 12)).foregroundStyle(.secondary)
             }
           }.buttonStyle(PressStyle(scale: 0.9))
@@ -257,7 +251,7 @@ struct AppGrid: View {
           Button { store.route = .picker(i.id) } label: {
             VStack(spacing: 6) {
               Image(systemName: "plus").font(.system(size: 20, weight: .medium)).frame(width: 58, height: 58)
-                .liquidPanel(RoundedRectangle(cornerRadius: 58 * 0.235, style: .continuous))
+                .surface(RoundedRectangle(cornerRadius: 58 * 0.235, style: .continuous))
               Text("添加").font(.system(size: 12)).foregroundStyle(.secondary)
             }
           }.buttonStyle(PressStyle(scale: 0.9))
@@ -265,7 +259,7 @@ struct AppGrid: View {
       }
       .animation(Motion.smooth, value: store.activeID)
       .padding(16)
-      .liquidPanel(RoundedRectangle(cornerRadius: 26, style: .continuous))
+      .surface(RoundedRectangle(cornerRadius: 26, style: .continuous))
       if list.isEmpty && i == nil { Text("还没有网站，从右上角的 + 开始。").font(.system(size: 14)).foregroundStyle(.secondary) }
     }
   }

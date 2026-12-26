@@ -90,7 +90,7 @@ struct RootView: View {
     // every switch. Now the dip lands on the same page colour, so the switch is a clean cross-fade.
     .background(Glow().ignoresSafeArea())
     .sensoryFeedback(.selection, trigger: tab)
-    .modifier(TabBarGlass())
+    .hidesTabBarWhileScrolling()
     .onChange(of: store.theme) { _, t in ThemeFX.apply(t) }
     // a full-screen cover (年报) can leave its own style on the window: put the user's theme back when it closes
     .onChange(of: store.yearReport == nil) { _, closed in if closed { DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { ThemeFX.apply(store.theme) } } }
@@ -242,7 +242,7 @@ struct ToastView: View {
         }
       }
       .padding(.horizontal, 14).padding(.vertical, 11)
-      .liquidPanel(RoundedRectangle(cornerRadius: 24, style: .continuous), live: true)
+      .surface(RoundedRectangle(cornerRadius: 24, style: .continuous), live: true)
       .bakedShadow(RoundedRectangle(cornerRadius: 24, style: .continuous), key: "toast", color: .black.opacity(0.25), radius: 20, y: 8)
       .padding(.horizontal, 14)
       .transition(.move(edge: .top).combined(with: .opacity))
@@ -257,11 +257,15 @@ struct ToastView: View {
 
 // MARK: - Motion
 
-/// iOS 26: the floating glass tab bar shrinks to a pill while you scroll down and comes back on the
-/// way up, so the wallet cards get the whole screen. No-op before iOS 26.
-struct TabBarGlass: ViewModifier {
-  @ViewBuilder func body(content: Content) -> some View {
-    if #available(iOS 26.0, *) { content.tabBarMinimizeBehavior(.onScrollDown) } else { content }
+extension View {
+  /// On iOS 26 and later the system tab bar collapses into a small capsule when the user scrolls
+  /// down a page and expands again when they scroll back up. Earlier iOS versions keep the normal bar.
+  @ViewBuilder func hidesTabBarWhileScrolling() -> some View {
+    if #unavailable(iOS 26.0) {
+      self
+    } else {
+      self.tabBarMinimizeBehavior(.onScrollDown)
+    }
   }
 }
 
@@ -278,7 +282,7 @@ extension EnvironmentValues {
 /// page is off screen, so it never flashes before animating.
 ///
 /// `fade: true` (卡包 / 全部 App, 2.8.1): put on the page's scroll content only, inside its NavigationStack, which
-/// holds no live Liquid Glass (see LiquidPanel / ChipChrome), so it can cross-fade on every iOS version: it comes
+/// holds no live Liquid Glass (see surface / filterChip), so it can cross-fade on every iOS version: it comes
 /// in from 0 opacity and 24 pt to the side in ~0.3 s while the tab bar fades the outgoing page out. Reduce Motion:
 /// no slide and no fade, the page just appears as before.
 struct TabEnter: ViewModifier {
