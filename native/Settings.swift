@@ -1,4 +1,5 @@
 import SwiftUI
+import LocalAuthentication
 import UniformTypeIdentifiers
 
 struct BackupDoc: FileDocument {
@@ -426,6 +427,7 @@ struct CategoryNameSheet: View {
 
 struct SyncView: View {
   @Environment(Store.self) var store
+  @Environment(\.scenePhase) private var phase
   @EnvironmentObject var sync: Sync
   @State private var prov = "gitee"
   @State private var token = ""
@@ -438,6 +440,7 @@ struct SyncView: View {
   @State private var error = ""
   @State private var askOff = false
   @State private var shownPass: String? = nil
+  @State private var revealContext: LAContext? = nil
   @State private var saved: [SavedConn] = []
   @State private var joining: String? = nil
   @State private var askForget: SavedConn? = nil
@@ -453,12 +456,35 @@ struct SyncView: View {
     prov = s.provider; token = s.token; pass = s.pass ?? ""; davUser = s.user ?? ""; davUrl = s.url ?? ""
     davPick = Sync.DAV_PRESETS.first(where: { !$0.url.isEmpty && $0.url == davUrl })?.id ?? (s.provider == "webdav" ? "custom" : "")
   }
-  private func revealPass() {
-    Task {
-      if AppLock.available() { guard await AppLock.shared.authenticate("查看同步密码") else { return } }
-      if let p = sync.storedPass() { shownPass = p }
-      else { store.show("这台设备没有保存同步密码（开启得较早），可以在其他设备上查看") }
+  private func revealPass(savedID: String? = nil) {
+    guard phase == .active, revealContext == nil else { return }
+    let context = LAContext()
+    var failure: NSError?
+    guard context.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &failure) else {
+      switch failure?.code {
+      case LAError.Code.biometryNotEnrolled.rawValue: store.show("请先在系统设置中录入面容 ID 或触控 ID")
+      case LAError.Code.biometryLockout.rawValue: store.show("生物识别已锁定，请先解锁设备再重试")
+      default: store.show("面容 ID 或触控 ID 暂不可用")
+      }
+      return
     }
+    revealContext = context
+    Task {
+      let authorized = await AppLock.shared.authenticate("查看同步密码", context: context, biometricsOnly: true)
+      guard revealContext === context else { return }
+      revealContext = nil
+      guard authorized, UIApplication.shared.applicationState != .background, !AppLock.shared.blocking else { return }
+      let password: String?
+      if let savedID { password = SavedConns.all().first { $0.id == savedID }?.pass }
+      else { password = sync.storedPass() }
+      if let password, !password.isEmpty { shownPass = password }
+      else { store.show("这台设备没有保存同步密码，请在保存过密码的设备上查看") }
+    }
+  }
+  private func hidePass() {
+    shownPass = nil
+    revealContext?.invalidate()
+    revealContext = nil
   }
   private func addPasswords() {
     let ids = PwSync.unsynced(Sync.vaultIds(store))
@@ -500,9 +526,8 @@ struct SyncView: View {
             }
           }.padding(.vertical, 4)
           Button("立即同步") { Task { await sync.run() } }.disabled(sync.state == "syncing")
-          // 3.0.1: see the 同步密码 (to set up another device) after \(AppLock.biometryName)
           Button("查看同步密码") { revealPass() }
-        }
+        } footer: { Text("查看同步密码需要验证面容 ID 或触控 ID。") }
         Section {
           if unsynced > 0 { Button("把本机的 \(unsynced) 个密码加入同步") { addPasswords() } }
           else { Text(pwCount > 0 ? "已同步 \(pwCount) 个密码" : "还没有保存密码").foregroundStyle(.secondary) }
@@ -522,10 +547,16 @@ struct SyncView: View {
                   if joining == s.id { ProgressView() } else { Text("连接").bold().foregroundStyle(busy ? Color.secondary : Color.accentColor) }
                 }
               }
+              .swipeActions(edge: .leading, allowsFullSwipe: false) {
+                Button("查看同步密码", systemImage: "eye") { revealPass(savedID: s.id) }
+              }
               .swipeActions { Button("忘记", role: .destructive) { askForget = s }.tint(.red) }
-              .contextMenu { Button("忘记", systemImage: "trash", role: .destructive) { askForget = s } }
+              .contextMenu {
+                Button("查看同步密码", systemImage: "eye") { revealPass(savedID: s.id) }
+                Button("忘记", systemImage: "trash", role: .destructive) { askForget = s }
+              }
             }
-          } header: { Text("已保存的连接") } footer: { Text("点一下直接重新开启，不用再填令牌和同步密码；它们只保存在这台设备的钥匙串里。左滑或长按可以忘记。") }
+          } header: { Text("已保存的连接") } footer: { Text("点一下直接重新开启。右滑连接可验证面容 ID 或触控 ID 后查看同步密码，左滑可忘记连接。") }
         }
         Section {
           Picker("同步方式", selection: $prov) {
@@ -593,12 +624,21 @@ struct SyncView: View {
     }
     .navigationTitle("加密同步").navigationBarTitleDisplayMode(.inline)
     .onAppear { reload() }
-    .onChange(of: sync.on) { _, _ in reload() }
+    .onChange(of: sync.on) { _, _ in hidePass(); reload() }
     .onChange(of: sync.state) { _, _ in reload() }
-    .alert("同步密码", isPresented: Binding(get: { shownPass != nil }, set: { if !$0 { shownPass = nil } })) {
-      Button("拷贝") { UIPasteboard.general.setItems([[UIPasteboard.typeAutomatic: shownPass ?? ""]], options: [.expirationDate: Date().addingTimeInterval(90), .localOnly: true]); store.show("已拷贝，90 秒后自动清除") }
+    .onChange(of: phase) { _, value in
+      if value == .inactive { shownPass = nil }
+      if value == .background { hidePass() }
+    }
+    .onDisappear { hidePass() }
+    .alert("同步密码", isPresented: Binding(get: { phase == .active && shownPass != nil }, set: { if !$0 { shownPass = nil } }), presenting: shownPass) { password in
+      Button("拷贝") {
+        guard UIApplication.shared.applicationState == .active else { return }
+        PwKeychain.copy(password)
+        store.show("已复制同步密码，30 秒后自动清除")
+      }
       Button("好", role: .cancel) {}
-    } message: { Text(shownPass ?? "") }
+    } message: { password in Text(password) }
     .confirmationDialog("关闭同步？", isPresented: $askOff, titleVisibility: .visible) {
       Button("关闭同步", role: .destructive) { sync.disable(); reload() }
     } message: { Text("关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次可以一键重新开启。") }

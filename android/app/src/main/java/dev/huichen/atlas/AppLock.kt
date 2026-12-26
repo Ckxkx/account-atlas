@@ -119,8 +119,12 @@ object AppLock {
                        onResult: (BiometricPrompt.AuthenticationResult?) -> Unit) {
     if (authing) return
     val info = runCatching {
-      BiometricPrompt.PromptInfo.Builder().setTitle(title).setSubtitle("验证指纹、面部或锁屏密码")
-        .setAllowedAuthenticators(authenticators).build()
+      val allowsCredential = (authenticators and DEVICE_CREDENTIAL) != 0
+      BiometricPrompt.PromptInfo.Builder().setTitle(title)
+        .setSubtitle(if (allowsCredential) "验证指纹、面部或锁屏密码" else "验证指纹或人脸")
+        .setAllowedAuthenticators(authenticators)
+        .apply { if (!allowsCredential) setNegativeButtonText("取消") }
+        .build()
     }.getOrNull() ?: return onResult(null)
     val prompt = BiometricPrompt(act, ContextCompat.getMainExecutor(act), object : BiometricPrompt.AuthenticationCallback() {
       override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) { authing = false; onResult(result) }
@@ -135,6 +139,18 @@ object AppLock {
   fun require(act: FragmentActivity, title: String, ok: () -> Unit) {
     if (!available(act)) { ok(); return }
     authenticate(act, title) { if (it) ok() }
+  }
+
+  fun requireBiometrics(act: FragmentActivity, title: String, ok: () -> Unit) {
+    val status = runCatching { BiometricManager.from(act).canAuthenticate(BIOMETRIC_WEAK) }.getOrNull()
+    when (status) {
+      BiometricManager.BIOMETRIC_SUCCESS -> authenticateWith(act, title, null, BIOMETRIC_WEAK) { result ->
+        if (result != null && result.authenticationType != BiometricPrompt.AUTHENTICATION_RESULT_TYPE_DEVICE_CREDENTIAL) ok()
+      }
+      BiometricManager.BIOMETRIC_ERROR_NONE_ENROLLED -> Store.show("请先在系统设置中录入指纹或人脸")
+      BiometricManager.BIOMETRIC_ERROR_NO_HARDWARE -> Store.show("这台设备不支持指纹或人脸验证")
+      else -> Store.show("指纹或人脸验证暂不可用，请稍后重试")
+    }
   }
 
   fun unlock(act: FragmentActivity) {

@@ -94,21 +94,25 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Timer
 import androidx.compose.material.icons.outlined.Update
 import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -125,6 +129,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import kotlin.math.roundToInt
@@ -159,7 +168,7 @@ fun MeScreen() {
     if (p == "main") MeMain { page = it }
     else Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars).padding(bottom = 64.dp)) {
       when (p) {
-        "sync" -> SyncPage { page = "main" }
+        "sync" -> SyncPage(active = page == "sync") { page = "main" }
         "order" -> OrderPage { page = "main" }
         "cats" -> CategoriesPage { page = "main" }
         "update" -> UpdatePage { page = "main" }
@@ -612,7 +621,7 @@ fun OrderGroup(type: String, title: String, footer: String?) {
 }
 
 @Composable
-fun SyncPage(back: () -> Unit) {
+private fun SyncPage(active: Boolean, back: () -> Unit) {
   var prov by remember { mutableStateOf("gitee") }
   var token by remember { mutableStateOf("") }
   var pass by remember { mutableStateOf("") }
@@ -628,21 +637,54 @@ fun SyncPage(back: () -> Unit) {
   var joining by remember { mutableStateOf<String?>(null) }
   val scope = rememberCoroutineScope()
   val uri = LocalUriHandler.current
-  val ctx = androidx.compose.ui.platform.LocalContext.current
+  val ctx = LocalContext.current
+  val act = ctx.fragmentActivity()
+  val pageActive by rememberUpdatedState(active)
+  LaunchedEffect(active) { if (!active) shownPass = null }
+  DisposableEffect(act) {
+    val observer = LifecycleEventObserver { _, event ->
+      if (event == Lifecycle.Event.ON_PAUSE) shownPass = null
+    }
+    act?.lifecycle?.addObserver(observer)
+    onDispose { act?.lifecycle?.removeObserver(observer) }
+  }
   val saved = remember(SavedConns.version, Sync.on) { PwVault.init(ctx); SavedConns.all() }
   val unsynced = remember(PwSync.version, PwVault.version, Sync.on) { PwVault.init(ctx); if (Sync.on) PwVault.unsynced().size else 0 }
   val pwCount = remember(PwSync.version, Sync.on) { PwSync.book().values.count { it.p != null && !it.dead } }
+  fun revealPass(savedId: String? = null) {
+    val activity = act ?: return
+    AppLock.requireBiometrics(activity, "查看同步密码") {
+      if (!scope.isActive || !pageActive || !AppLock.resumed || AppLock.blocking) return@requireBiometrics
+      val password = if (savedId == null) Sync.storedPass() else SavedConns.all().firstOrNull { it.id == savedId }?.pass
+      if (!password.isNullOrEmpty()) shownPass = password
+      else Store.show("这台设备没有保存同步密码，请在保存过密码的设备上查看")
+    }
+  }
   fun fill(s: SavedConn) {
     prov = s.provider; token = s.token; pass = s.pass ?: ""; davUser = s.user ?: ""
     val u = s.url ?: ""
     davUrl = androidx.compose.ui.text.input.TextFieldValue(u)
     davPick = Sync.DAV_PRESETS.firstOrNull { it.url.isNotEmpty() && it.url == u }?.id ?: if (s.provider == "webdav") "custom" else ""
   }
+  fun reconnect(s: SavedConn) {
+    if (busy) return
+    busy = true; joining = s.id; error = ""
+    scope.launch {
+      try {
+        val found = Sync.reconnect(s)
+        Store.setKind(Store.kind)
+        Store.show(if (found) "已重新连接，云端数据已合并" else "同步已开启")
+      } catch (e: Exception) {
+        fill(s); error = (e.message ?: "连接失败") + "。已帮你填好，改一下再开启。"
+      }
+      busy = false; joining = null
+    }
+  }
   Column {
     SheetBar("我的", "加密同步", null, onLeft = back, leftIcon = true)
     FormScroll {
       if (Sync.on) {
-        FormGroup {
+        FormGroup(footer = "查看同步密码需要验证指纹或人脸。") {
           Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
             val (ic, c) = when (Sync.state) { "error" -> Icons.Outlined.ErrorOutline to hex("#ff9f0a"); "syncing" -> Icons.Outlined.CloudSync to pal.accent; else -> Icons.Outlined.CheckCircle to pal.accent }
             Icon(ic, null, Modifier.size(32.dp), tint = c)
@@ -656,32 +698,13 @@ fun SyncPage(back: () -> Unit) {
           Divider()
           SettingRow(null, "立即同步", color = if (Sync.state == "syncing") pal.tertiary else pal.accent) { if (Sync.state != "syncing") Sync.runNow() }
           Divider()
-          // 3.0.1: see the 同步密码 (to set up another device) after a fingerprint / face / screen-lock check
-          SettingRow(null, "查看同步密码", color = pal.accent) {
-            val act = ctx.fragmentActivity() ?: return@SettingRow
-            AppLock.require(act, "查看同步密码") {
-              val p = Sync.storedPass()
-              if (p != null) shownPass = p else Store.show("这台设备没有保存同步密码（开启得较早），可以在其他设备上查看")
-            }
-          }
-        }
-        shownPass?.let { p ->
-          if (!AppLock.blocking) GlassAlertDialog(onDismissRequest = { shownPass = null }, title = { Text("同步密码") },
-            text = { androidx.compose.foundation.text.selection.SelectionContainer { Text(p, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) } },
-            confirmButton = { TextButton({ shownPass = null }) { Text("好") } },
-            dismissButton = { TextButton({
-              val cm = ctx.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-              val c = android.content.ClipData.newPlainText("同步密码", p)
-              c.description.extras = android.os.PersistableBundle().apply { putBoolean("android.content.extra.IS_SENSITIVE", true) }
-              runCatching { cm.setPrimaryClip(c) }
-              shownPass = null; Store.show("已拷贝同步密码")
-            }) { Text("拷贝") } })
+          SettingRow(null, "查看同步密码", color = pal.accent) { revealPass() }
         }
         FormGroup("网站密码", footer = "保存在本机的网站与 App 密码会先用同步密码加密，再单独存一份到你的同步空间，其他设备开同步后就能看到（网页版看不到）。查看和复制仍要验证指纹或锁屏密码。" +
           (if (unsynced > 0) "以前存的密码要逐个验证一次才能加入。" else "")) {
           if (unsynced > 0) SettingRow(null, "把本机的 $unsynced 个密码加入同步", color = pal.accent) {
-            val act = ctx.fragmentActivity() ?: return@SettingRow
-            PwVault.addToSync(act) { n -> if (n > 0) { Store.show("已加入 $n 个密码，正在同步"); Sync.runNow() } }
+            val activity = act ?: return@SettingRow
+            PwVault.addToSync(activity) { n -> if (n > 0) { Store.show("已加入 $n 个密码，正在同步"); Sync.runNow() } }
           }
           else SettingRow(null, if (pwCount > 0) "已同步 $pwCount 个密码" else "还没有保存密码", color = pal.secondary)
         }
@@ -689,33 +712,24 @@ fun SyncPage(back: () -> Unit) {
           SettingRow(null, "关闭同步", color = pal.red) { askOff = true }
         }
       } else {
-        if (saved.isNotEmpty()) FormGroup("已保存的连接", footer = "点一下直接重新开启，不用再填令牌和同步密码；它们只加密保存在这台设备上。长按可以忘记。") {
+        if (saved.isNotEmpty()) FormGroup("已保存的连接", footer = "点连接直接重新开启，点眼睛可验证指纹或人脸后查看同步密码。长按可以忘记连接。") {
           saved.forEachIndexed { k, s ->
             if (k > 0) Divider()
-            Row(Modifier.fillMaxWidth().pointerInput(s.id, busy) {
-              detectTapGestures(
-                onLongPress = { if (!busy) askForget = s },
-                onTap = {
-                  if (busy) return@detectTapGestures
-                  busy = true; joining = s.id; error = ""
-                  scope.launch {
-                    try {
-                      val found = Sync.reconnect(s)
-                      Store.setKind(Store.kind)
-                      Store.show(if (found) "已重新连接，云端数据已合并" else "同步已开启")
-                    } catch (e: Exception) {
-                      // expired token, changed 同步密码, server moved…: the normal form, filled in, with the reason
-                      fill(s); error = (e.message ?: "连接失败") + "。已帮你填好，改一下再开启。"
-                    }
-                    busy = false; joining = null
-                  }
-                })
-            }.padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-              Icon(Icons.Outlined.Cloud, null, Modifier.size(22.dp), tint = pal.accent)
-              Spacer(Modifier.width(14.dp))
-              T(SavedConns.label(s), 16f, modifier = Modifier.weight(1f), lines = 1)
-              if (joining == s.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
-              else T("连接", 15f, FontWeight.SemiBold, if (busy) pal.tertiary else pal.accent)
+            Row(Modifier.fillMaxWidth().padding(end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+              Row(Modifier.weight(1f).pointerInput(s.id, busy) {
+                detectTapGestures(
+                  onLongPress = { if (!busy) askForget = s },
+                  onTap = { reconnect(s) })
+              }.padding(start = 16.dp, top = 13.dp, bottom = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Outlined.Cloud, null, Modifier.size(22.dp), tint = pal.accent)
+                Spacer(Modifier.width(14.dp))
+                T(SavedConns.label(s), 16f, modifier = Modifier.weight(1f), lines = 1)
+                if (joining == s.id) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp)
+                else T("连接", 15f, FontWeight.SemiBold, if (busy) pal.tertiary else pal.accent)
+              }
+              IconButton(onClick = { revealPass(s.id) }, enabled = !busy) {
+                Icon(Icons.Outlined.Visibility, "查看同步密码", tint = if (busy) pal.tertiary else pal.accent)
+              }
             }
           }
         }
@@ -793,6 +807,16 @@ fun SyncPage(back: () -> Unit) {
         }
       }
     }
+  }
+  if (active && AppLock.resumed && !AppLock.blocking) shownPass?.let { password ->
+    GlassAlertDialog(onDismissRequest = { shownPass = null }, title = { Text("同步密码") },
+      properties = DialogProperties(securePolicy = SecureFlagPolicy.SecureOn),
+      text = { Text(password, fontSize = 20.sp, fontWeight = FontWeight.SemiBold) },
+      confirmButton = { TextButton({ shownPass = null }) { Text("好") } },
+      dismissButton = { TextButton({
+        if (shownPass != null) PwVault.copy(ctx, password)
+        shownPass = null
+      }) { Text("拷贝") } })
   }
   if (askOff) Confirm("关闭同步？", "关闭后这台设备不再同步，云端和本机的数据都会保留。这次的连接会记在本机，下次可以一键重新开启。", "关闭同步", { askOff = false }) { Sync.disable() }
   askForget?.let { s ->

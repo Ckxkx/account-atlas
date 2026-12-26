@@ -44,12 +44,14 @@ import LocalAuthentication
   }
 
   /// [ctx]: pass one in to reuse the evaluated context for a Keychain read (密码)
-  func authenticate(_ reason: String, context ctx: LAContext = LAContext()) async -> Bool {
+  func authenticate(_ reason: String, context ctx: LAContext = LAContext(), biometricsOnly: Bool = false) async -> Bool {
     guard !authing else { return false }
     authing = true
     defer { authing = false }
     ctx.localizedCancelTitle = "取消"
-    do { return try await ctx.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason) } catch { return false }
+    if biometricsOnly { ctx.localizedFallbackTitle = "" }
+    let policy: LAPolicy = biometricsOnly ? .deviceOwnerAuthenticationWithBiometrics : .deviceOwnerAuthentication
+    do { return try await ctx.evaluatePolicy(policy, localizedReason: reason) } catch { return false }
   }
 
   private func lock() { locked = true; autoAsked = false; revealOK = false }
