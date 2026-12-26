@@ -113,7 +113,11 @@ class LoginModelTest {
     assertTrue(back.identities[2].isFacebook)
     val odd = decodeAtlas("""{"identities":[{"id":"x","type":"login","provider":"facebook","value":"a","via":"e","vias":["e","p"]},{"id":"y","type":"login","provider":"line","value":"b"}],"accounts":[]}""")
     assertEquals(2, odd.identities.size)
-    assertTrue(odd.identities[1].isWechat)   // unknown providers read as 微信, as before
+    val unknown = odd.identities[1]
+    assertEquals("line", unknown.loginProvider)
+    assertEquals("社交账号", providerName(unknown.loginProvider))
+    assertFalse(unknown.isWechat)
+    assertTrue(idKey(unknown) != idKey("login", "wechat", unknown.value))
     // a Facebook typed as an email / phone you already have binds to it
     assertEquals(listOf("e1"), autoBinds(d, "facebook", "Me@Example.com"))
     assertEquals(listOf("p1"), autoBinds(d, "facebook", "138 0000 1234"))
