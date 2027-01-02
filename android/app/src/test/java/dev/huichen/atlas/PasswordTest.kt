@@ -25,6 +25,17 @@ class PasswordTest {
     assertArrayEquals(iv, iv2); assertArrayEquals(ct, ct2)
   }
 
+  @Test fun blobKeyVersion() {
+    val iv = ByteArray(12); val ct = ByteArray(20)
+    assertEquals(PwFormat.LEGACY, PwFormat.version(PwFormat.pack(iv, ct)))
+    val tee = PwFormat.pack(iv, ct, PwFormat.TEE)
+    assertTrue(tee.startsWith("3:"))
+    assertEquals(PwFormat.TEE, PwFormat.version(tee))
+    assertArrayEquals(ct, PwFormat.unpack(tee)!!.second)
+    assertNull(PwFormat.version("2:AAAA:BBBB"))
+    assertNull(PwFormat.unpack(PwFormat.pack(iv, ct, 4)))
+  }
+
   @Test fun malformedBlobsAreRejected() {
     assertNull(PwFormat.unpack(null))
     assertNull(PwFormat.unpack(""))

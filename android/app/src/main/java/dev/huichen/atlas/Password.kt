@@ -78,7 +78,7 @@ import kotlinx.coroutines.withContext
  * - 2.9: with 加密同步 on they also sync, end-to-end encrypted with the sync key in their own file (PwSync.kt).
  *   A password pulled from another device waits in the sealed sync book and moves into the Keystore the first time
  *   it is viewed or copied (that same fingerprint / screen-lock check encrypts it here).
- * - AES-256-GCM key in AndroidKeyStore (StrongBox when there is one), user authentication required:
+ * - AES-256-GCM key in AndroidKeyStore (TEE, not StrongBox), user authentication required:
  *   API 30+: for every single use (timeout 0, fingerprint / face of class 3 or the screen-lock PIN / pattern /
  *   password, BiometricPrompt with a CryptoObject); API 26-29: within 15 s of a screen-lock / class 3 check.
  *   Not invalidated by a new fingerprint (the screen lock opens it anyway); removing the screen lock destroys it.
@@ -97,14 +97,20 @@ interface PwBlobs {
   fun ids(): Set<String>
 }
 
-/** blob text: "1:" + base64(iv) + ":" + base64(ciphertext with GCM tag) */
+/** blob text: "<v>:" + base64(iv) + ":" + base64(ciphertext with GCM tag).
+ *  v = 1: sealed with the old key atlas.pw.v1 (made StrongBox-first, #31); v = 3: the TEE key atlas.pw.v2.
+ *  ("2:" is a CSV-imported record, see PwVault.imported.) KeystoreBox keeps writing v = 1 with its own key. */
 object PwFormat {
-  fun pack(iv: ByteArray, ct: ByteArray): String =
-    "1:" + Base64.getEncoder().encodeToString(iv) + ":" + Base64.getEncoder().encodeToString(ct)
+  const val LEGACY = 1
+  const val TEE = 3
+  fun pack(iv: ByteArray, ct: ByteArray, v: Int = LEGACY): String =
+    "$v:" + Base64.getEncoder().encodeToString(iv) + ":" + Base64.getEncoder().encodeToString(ct)
+  /** the blob's key version, or null when it is not a well-formed blob */
+  fun version(s: String?): Int? = if (unpack(s) == null) null else s!!.substringBefore(':').toInt()
   /** null for anything that is not a well-formed blob (12-byte IV, at least the 16-byte tag) */
   fun unpack(s: String?): Pair<ByteArray, ByteArray>? {
     val p = s?.split(':') ?: return null
-    if (p.size != 3 || p[0] != "1") return null
+    if (p.size != 3 || (p[0] != "$LEGACY" && p[0] != "$TEE")) return null
     val iv = runCatching { Base64.getDecoder().decode(p[1]) }.getOrNull() ?: return null
     val ct = runCatching { Base64.getDecoder().decode(p[2]) }.getOrNull() ?: return null
     return if (iv.size == 12 && ct.size >= 16) iv to ct else null
@@ -170,7 +176,10 @@ private class SystemClip(ctx: Context) : ClipPort {
 
 object PwVault {
   const val FILE = "atlas_pw"
-  private const val ALIAS = "atlas.pw.v1"
+  /** 3.1 (#31): new passwords use a TEE-only key. Some StrongBox chips (e.g. Xiaomi 15 on Android 17) seal with
+   *  AES-GCM + AAD but can't open again, and the old key was made StrongBox-first. The old key only opens old blobs. */
+  private const val ALIAS = "atlas.pw.v2"
+  private const val LEGACY_ALIAS = "atlas.pw.v1"
   private const val IMPORT_PREFIX = "csv."
   private const val GCM = "AES/GCM/NoPadding"
   /** API 26-29: how long one authentication opens the key */
@@ -247,6 +256,7 @@ object PwVault {
   fun deleteAll() {
     blobs?.clear()
     runCatching { keyStore().deleteEntry(ALIAS) }
+    runCatching { keyStore().deleteEntry(LEGACY_ALIAS) }
     version++
   }
 
@@ -255,31 +265,30 @@ object PwVault {
 
   private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
-  private fun key(): SecretKey {
+  /** the key for [legacy] (old "1:" blobs, never created again) or the current TEE key (created on first use) */
+  private fun key(legacy: Boolean = false): SecretKey {
+    if (legacy) return keyStore().getKey(LEGACY_ALIAS, null) as? SecretKey ?: throw IllegalStateException("no legacy key")   // not KeyPermanentlyInvalidated: that would wipe the new blobs too
     (keyStore().getKey(ALIAS, null) as? SecretKey)?.let { return it }
-    fun gen(strongBox: Boolean): SecretKey {
-      val b = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-        .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-        .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-        .setKeySize(256)
-        .setUserAuthenticationRequired(true)
-        .setInvalidatedByBiometricEnrollment(false)
-      if (Build.VERSION.SDK_INT >= 30) b.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
-      else b.setUserAuthenticationValidityDurationSeconds(LEGACY_SECONDS)
-      if (strongBox && Build.VERSION.SDK_INT >= 28) b.setIsStrongBoxBacked(true)
-      return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(b.build()) }.generateKey()
-    }
-    // StrongBox where the phone has one (StrongBoxUnavailableException otherwise), else the TEE
-    return runCatching { gen(Build.VERSION.SDK_INT >= 28) }.getOrElse { gen(false) }
+    val b = KeyGenParameterSpec.Builder(ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+      .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+      .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+      .setKeySize(256)
+      .setUserAuthenticationRequired(true)
+      .setInvalidatedByBiometricEnrollment(false)
+    if (Build.VERSION.SDK_INT >= 30) b.setUserAuthenticationParameters(0, KeyProperties.AUTH_BIOMETRIC_STRONG or KeyProperties.AUTH_DEVICE_CREDENTIAL)
+    else b.setUserAuthenticationValidityDurationSeconds(LEGACY_SECONDS)
+    // deliberately not StrongBox (#31): the TEE is hardware-backed too and works the same on every phone
+    return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").apply { init(b.build()) }.generateKey()
   }
 
   private fun available(ctx: Context) =
     runCatching { BiometricManager.from(ctx).canAuthenticate(authenticators) == BiometricManager.BIOMETRIC_SUCCESS }.getOrDefault(false)
 
   /** a cipher ready to use after authentication, or null (the message is already shown) */
-  private fun cipher(mode: Int, iv: ByteArray?): Cipher? {
+  private fun cipher(mode: Int, iv: ByteArray?, legacy: Boolean = false): Cipher? {
     return try {
-      Cipher.getInstance(GCM).apply { if (iv == null) init(mode, key()) else init(mode, key(), GCMParameterSpec(128, iv)) }
+      val k = key(legacy)
+      Cipher.getInstance(GCM).apply { if (iv == null) init(mode, k) else init(mode, k, GCMParameterSpec(128, iv)) }
     } catch (e: KeyPermanentlyInvalidatedException) {
       // the screen lock was removed (or reset): the key is gone for good, and so is every password sealed with it
       deleteAll(); Store.show("系统锁屏改过，本机保存的密码已失效，请重新添加"); null
@@ -292,17 +301,17 @@ object PwVault {
   }
 
   /** authenticates, then runs [use] with a cipher the Keystore accepts. Per use on API 30+ (CryptoObject). */
-  private fun withCipher(act: FragmentActivity, title: String, mode: Int, iv: ByteArray?, onFailure: () -> Unit = {}, use: (Cipher) -> Unit) {
+  private fun withCipher(act: FragmentActivity, title: String, mode: Int, iv: ByteArray?, onFailure: () -> Unit = {}, legacy: Boolean = false, use: (Cipher) -> Unit) {
     if (!available(act)) { Store.show("请先在系统设置中设置锁屏密码"); onFailure(); return }
     if (perUse) {
-      val c = cipher(mode, iv) ?: return onFailure()
+      val c = cipher(mode, iv, legacy) ?: return onFailure()
       AppLock.authenticateWith(act, title, BiometricPrompt.CryptoObject(c), authenticators) { r ->
         val authorized = r?.cryptoObject?.cipher
         if (authorized != null) use(authorized) else onFailure()
       }
     } else {
       AppLock.authenticateWith(act, title, null, authenticators) { r ->
-        val authorized = r?.let { cipher(mode, iv) }
+        val authorized = r?.let { cipher(mode, iv, legacy) }
         if (authorized != null) use(authorized) else onFailure()
       }
     }
@@ -311,7 +320,7 @@ object PwVault {
   private fun seal(c: Cipher, id: String, plain: ByteArray): String {
     c.updateAAD(id.toByteArray(Charsets.UTF_8))
     val ciphertext = c.doFinal(plain)
-    return PwFormat.pack(c.iv, ciphertext)
+    return PwFormat.pack(c.iv, ciphertext, PwFormat.TEE)
   }
 
   private suspend fun sealAfterVerification(act: FragmentActivity, title: String, id: String, plain: ByteArray): String? =
@@ -410,7 +419,8 @@ object PwVault {
     val wrappedId = entry?.group ?: id
     val wrapped = if (entry == null) raw else blobs?.get(wrappedId)
     val (iv, ct) = PwFormat.unpack(wrapped) ?: return onFailure()
-    withCipher(act, title, Cipher.DECRYPT_MODE, iv, onFailure = onFailure) { c ->
+    val legacy = PwFormat.version(wrapped) == PwFormat.LEGACY
+    withCipher(act, title, Cipher.DECRYPT_MODE, iv, onFailure = onFailure, legacy = legacy) { c ->
       runCatching {
         c.updateAAD(wrappedId.toByteArray(Charsets.UTF_8))
         val plain = c.doFinal(ct)
@@ -422,7 +432,16 @@ object PwVault {
           }
           String(record.doFinal(recordCt), Charsets.UTF_8)
         } finally { plain.fill(0) }
-      }.onSuccess(got).onFailure { Store.show("无法解开这个密码"); onFailure() }
+      }.onSuccess(got).onFailure {
+        // #31: an old blob the StrongBox key can't open. The user did just verify, so a copy in the sync book may
+        // be shown; either way the next save (修改) puts it under the TEE key.
+        val synced = if (legacy && entry == null) PwSync.pending(id) else null
+        when {
+          synced != null -> { blobs?.removeAll(listOf(id)); version++; got(synced) }
+          legacy -> { Store.show("这台手机解不开之前保存的密码，请点「修改」重新保存一次"); onFailure() }
+          else -> { Store.show("无法解开这个密码"); onFailure() }
+        }
+      }
     }
   }
 
